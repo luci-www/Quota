@@ -41,6 +41,8 @@ pub struct RecordedRequest {
     /// 含查询串。
     pub path: String,
     pub headers: Vec<(String, String)>,
+    /// 请求体（UTF-8 文本）。
+    pub body: String,
 }
 
 impl RecordedRequest {
@@ -123,6 +125,16 @@ impl MockServer {
         self.requests.lock().unwrap().clone()
     }
 
+    /// 指定路径（不含查询串）收到的请求次数。
+    pub fn hits(&self, path_only: &str) -> usize {
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.path.split('?').next().unwrap_or_default() == path_only)
+            .count()
+    }
+
     /// 保持 routes 生命周期（调试时方便查看）。
     pub fn route_count(&self) -> usize {
         self.routes.len()
@@ -167,11 +179,12 @@ fn read_request(stream: &mut TcpStream) -> Option<RecordedRequest> {
             headers.push((name, value));
         }
     }
-    if content_length > 0 {
-        let mut body = vec![0u8; content_length];
+    let mut body = Vec::new();
+    if content_length > 0 && content_length <= 4 * 1024 * 1024 {
+        body.resize(content_length, 0);
         let _ = reader.read_exact(&mut body);
     }
-    Some(RecordedRequest { method, path, headers })
+    Some(RecordedRequest { method, path, headers, body: String::from_utf8_lossy(&body).to_string() })
 }
 
 fn write_response(stream: &mut TcpStream, response: &MockResponse) {
@@ -193,6 +206,7 @@ fn write_response(stream: &mut TcpStream, response: &MockResponse) {
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        204 => "No Content",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",

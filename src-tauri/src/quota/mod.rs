@@ -4,6 +4,7 @@
 //! 状态：M2 接入主流程中（settings / monitor / 前端）。
 #![allow(dead_code)]
 
+pub mod browser;
 pub mod http;
 pub mod i18n;
 pub mod migrations;
@@ -35,6 +36,7 @@ pub mod provider_zai;
 pub mod redact;
 pub mod types;
 pub mod util;
+pub mod webhook;
 
 #[cfg(test)]
 pub mod testkit;
