@@ -1,0 +1,31 @@
+Quota
+=====
+
+Quota 是一个独立的 Windows 桌面工具，用于查看 AI 平台的订阅额度、API 余额与用量、
+提醒与 Webhook 通知、以及本机 CLI 日志的 Token 统计。本仓库以 TokenMeter 为起点派生，
+后续将并入从 QuotaPanel 移植的供应商接入、浏览器会话、自定义额度源与 Webhook 能力。
+
+第三方来源与许可声明
+--------------------
+
+1. TokenMeter（https://github.com/zensoku142/TokenMeter）
+   许可证：MIT（见 LICENSE 文件，Copyright (c) 2026 zensoku142）
+   范围：本仓库的桌面外壳、服务端骨架、前端与测试体系的起点来自 TokenMeter v2.0.3。
+
+2. QuotaPanel（https://github.com/open-tecmz/quotapanel）
+   许可证：Apache License 2.0（https://www.apache.org/licenses/LICENSE-2.0）
+   范围：供应商接入清单、Provider 注册表设计、浏览器会话自动化、custom 自定义额度源
+   配置结构与 scrape-rules 抓取规则的规格参考；移植代码将按 Apache-2.0 要求标注变更。
+
+3. VPet-Simulator（third_party/VPet）
+   许可证：Apache License 2.0（见 third_party/VPet/LICENSE）
+   仅用于构建可选的桌宠宿主程序（pet_host）。VPet 的默认角色动画与第三方角色素材
+   适用单独授权，不属于本仓库任何许可范围。
+
+角色素材说明
+------------
+
+本仓库与发布包**不包含**任何桌宠角色动画素材（包括但不限于 VPet 默认角色、鲸鱼娘、
+小龙娘等）。桌宠宿主只保留扩展协议与"上传 zip 安装角色"的能力，角色素材由使用者自行提供。
+
+本仓库中的其他第三方图标（assets/providers）遵循其各自目录下的 LICENSE 说明。

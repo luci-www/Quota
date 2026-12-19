@@ -1,0 +1,786 @@
+use super::*;
+use rust_xlsxwriter::{Workbook, XlsxError};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+};
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+
+pub type SharedScanner = Arc<Mutex<Scanner>>;
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Filter {
+    provider: String,
+    model: String,
+    project: String,
+    start: String,
+    end: String,
+    interval: u32,
+    activity: bool,
+    record_page: Option<usize>,
+    group: String,
+}
+
+#[derive(Default, Serialize)]
+struct Totals {
+    calls: usize,
+    input: u64,
+    output: u64,
+    read: u64,
+    write: u64,
+    total: u64,
+    timed_output: u64,
+    duration: i64,
+    first: i64,
+    first_count: usize,
+    usd: Option<f64>,
+}
+
+fn estimated_usd(row: &Row, day: &str) -> Option<f64> {
+    if !matches!(row.provider.as_str(), "antigravity" | "gemini")
+        || row.input + row.output != row.total
+        || row.write != 0
+    {
+        return None;
+    }
+    // 沿用旧版按请求日期计价的估算口径；价格未知时整个小计留空。
+    let (input, output, cache) = match row.model.to_lowercase().replace(' ', "-").as_str() {
+        "gemini-4-carbon" | "gemini-4-argon" => {
+            if day < "2026-12-01" {
+                (2., 10., 0.10)
+            } else {
+                (4., 20., 0.20)
+            }
+        }
+        "gemini-4-neon" => (3., 15., 0.15),
+        "gemini-4-hydrogen" => (1.5, 7.5, 0.075),
+        "gemini-3.8-flash" => {
+            if day < "2027-01-01" {
+                (0.75, 3.75, 0.075)
+            } else {
+                (1.5, 7.5, 0.15)
+            }
+        }
+        "gemini-3.1-pro-preview" => {
+            if row.input <= 200000 {
+                (2., 12., 0.20)
+            } else {
+                (4., 18., 0.40)
+            }
+        }
+        "gemini-2.5-pro" => {
+            if row.input <= 200000 {
+                (1.25, 10., 0.125)
+            } else {
+                (2.5, 15., 0.25)
+            }
+        }
+        "gemini-2.5-flash" => (0.30, 2.50, 0.03),
+        "claude-opus-5-5" | "claude-opus-5.5" => (4., 20., 0.20),
+        "claude-sonnet-5-5" | "claude-sonnet-5.5" => (2., 10., 0.10),
+        _ => return None,
+    };
+    Some(
+        ((row.input - row.read) as f64 * input
+            + row.output as f64 * output
+            + row.read as f64 * cache)
+            / 1e6,
+    )
+}
+
+impl Totals {
+    fn add(&mut self, r: &Row, cost: Option<f64>) {
+        self.usd = if self.calls == 0 {
+            cost
+        } else {
+            self.usd.zip(cost).map(|(a, b)| a + b)
+        };
+        self.calls += 1;
+        self.input += r.input;
+        self.output += r.output;
+        self.read += r.read;
+        self.write += r.write;
+        self.total += r.total;
+        if let Some(ms) = r.duration.filter(|_| r.output > 0) {
+            self.duration += ms;
+            self.timed_output += r.output;
+            if let Some(ttft) = r.first {
+                self.first += ttft;
+                self.first_count += 1;
+            }
+        }
+    }
+}
+
+// 分时和速度需要请求级的时间与模型。只传绘图所需的数字，不带项目路径、会话或正文。
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ActivityRow {
+    pub at: i64,
+    pub minute: u32,
+    pub model: String,
+    pub read: u64,
+    pub miss: u64,
+    pub output: u64,
+    pub duration: Option<i64>,
+    pub first: Option<i64>,
+    pub cost: Option<f64>,
+}
+#[derive(Default, Serialize)]
+pub struct Report {
+    last_scan: i64,
+    files: usize,
+    issues: usize,
+    models: BTreeSet<String>,
+    projects: BTreeSet<String>,
+    totals: Totals,
+    by_model: BTreeMap<String, Totals>,
+    by_project: BTreeMap<String, Totals>,
+    daily: BTreeMap<String, Totals>,
+    minutes: BTreeMap<u32, Totals>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    activity: Vec<ActivityRow>,
+    grouped: BTreeMap<String, BTreeMap<String, Totals>>,
+    eligible_input: u64,
+    eligible_read: u64,
+    records: Vec<Row>,
+}
+
+#[derive(Default)]
+pub(super) struct Choices {
+    models: BTreeSet<String>,
+    projects: BTreeSet<String>,
+}
+
+impl Filter {
+    // 日志按 UTC 毫秒有序。任意本地偏移都小于一天，两侧各留一天再按本地日期精筛，
+    // 避免夏令时的重复/缺失午夜。非标准日期沿用原有的字符串比较。
+    fn candidates<'a>(&self, rows: &'a [Arc<Row>]) -> &'a [Arc<Row>] {
+        const DAY: i64 = 86_400_000;
+        // 超出四位年份的日期带符号，字典序不再等于时间序，保留原有完整筛选。
+        if rows
+            .first()
+            .is_some_and(|r| r.at < -62_167_219_200_000 + DAY)
+            || rows
+                .last()
+                .is_some_and(|r| r.at >= 253_402_300_800_000 - DAY)
+        {
+            return rows;
+        }
+        let midnight = |s: &str| {
+            let day = s.parse::<chrono::NaiveDate>().ok()?;
+            (s.len() == 10 && day.to_string() == s).then(|| {
+                day.and_time(chrono::NaiveTime::MIN)
+                    .and_utc()
+                    .timestamp_millis()
+            })
+        };
+        let start = midnight(&self.start).map_or(0, |t| rows.partition_point(|r| r.at < t - DAY));
+        let end = midnight(&self.end)
+            .map_or(rows.len(), |t| rows.partition_point(|r| r.at < t + 2 * DAY));
+        &rows[start.min(end)..end]
+    }
+
+    fn matching<'a>(
+        &'a self,
+        scanner: &'a Scanner,
+    ) -> impl DoubleEndedIterator<Item = (&'a Row, DateTime<Local>, String)> + 'a {
+        let project = self.project.trim().to_lowercase();
+        self.candidates(&scanner.rows)
+            .iter()
+            .filter_map(move |row| {
+                if (!self.provider.is_empty() && row.provider != self.provider)
+                    || (!self.model.is_empty() && row.model != self.model)
+                    || (!project.is_empty() && !row.project.to_lowercase().contains(&project))
+                {
+                    return None;
+                }
+                let stamp = DateTime::from_timestamp_millis(row.at)?.with_timezone(&Local);
+                let day = stamp.date_naive().to_string();
+                (day >= self.start && (self.end.is_empty() || day <= self.end)).then_some((
+                    row.as_ref(),
+                    stamp,
+                    day,
+                ))
+            })
+    }
+}
+
+fn summarize(scanner: &Scanner, filter: &Filter) -> Report {
+    use chrono::Timelike;
+    let mut report = Report {
+        last_scan: scanner.last_scan,
+        files: scanner.files.len(),
+        issues: scanner.errors,
+        ..Default::default()
+    };
+    // 下拉列表按平台列出完整历史的选项，不能随日期、选中模型或项目关键字缩小。
+    let choices = scanner.choices.get_or_init(|| {
+        let mut by_provider = BTreeMap::<&str, Choices>::new();
+        for row in &scanner.rows {
+            let options = by_provider.entry(&row.provider).or_default();
+            if !row.model.is_empty() && !options.models.contains(&row.model) {
+                options.models.insert(row.model.clone());
+            }
+            if !row.project.is_empty() && !options.projects.contains(&row.project) {
+                options.projects.insert(row.project.clone());
+            }
+        }
+        by_provider
+            .into_iter()
+            .map(|(p, v)| (p.to_owned(), v))
+            .collect()
+    });
+    for (provider, options) in choices {
+        if filter.provider.is_empty() || filter.provider == *provider {
+            report.models.extend(options.models.iter().cloned());
+            report.projects.extend(options.projects.iter().cloned());
+        }
+    }
+    for (row, stamp, day) in filter.matching(scanner) {
+        let cost = estimated_usd(row, &day);
+        report.totals.add(row, cost);
+        // ZCode 的输入是否已含缓存没有统一口径，沿用旧统计页的命中率计算范围。
+        if row.provider != "zcode" && row.read <= row.input {
+            report.eligible_input += row.input;
+            report.eligible_read += row.read;
+        }
+        if !filter.group.is_empty() {
+            let session;
+            let key = match filter.group.as_str() {
+                "project" => &row.project,
+                "day" => &day,
+                "session" => {
+                    session = format!("{:012x}", row.session_tag & 0xffff_ffff_ffff);
+                    &session
+                }
+                _ => &row.model,
+            };
+            // 按日模型图按日分桶，其他分组保留平台边界，避免同名模型串行。
+            report
+                .grouped
+                .entry(if filter.group == "daily_model" {
+                    day.clone()
+                } else {
+                    row.provider.clone()
+                })
+                .or_default()
+                .entry(key.clone())
+                .or_default()
+                .add(row, cost);
+        }
+        report
+            .by_model
+            .entry(row.model.clone())
+            .or_default()
+            .add(row, cost);
+        report
+            .by_project
+            .entry(row.project.clone())
+            .or_default()
+            .add(row, cost);
+        report.daily.entry(day).or_default().add(row, cost);
+        if !filter.start.is_empty() && filter.start == filter.end {
+            let interval = filter.interval.clamp(1, 60);
+            let minute = stamp.hour() * 60 + stamp.minute();
+            if filter.activity && filter.provider == "codex" {
+                // Codex 输入已包含读缓存，先逐笔限幅，避免某条异常记录吃掉其他请求的未命中量。
+                let read = row.read.min(row.input);
+                report.activity.push(ActivityRow {
+                    at: row.at,
+                    minute,
+                    model: row.model.clone(),
+                    read,
+                    miss: row.input - read,
+                    output: row.output,
+                    duration: row.duration,
+                    first: row.first,
+                    cost: None,
+                });
+            }
+            let minute = minute / interval * interval;
+            report.minutes.entry(minute).or_default().add(row, cost);
+        }
+    }
+    // 只有打开用量记录页才向界面发当前页，避免每次筛选都复制全部历史。
+    if let Some(page) = filter.record_page {
+        report.records = filter
+            .matching(scanner)
+            .rev()
+            .skip(page.saturating_mul(50))
+            .take(50)
+            .map(|(row, _, _)| row.clone())
+            .collect();
+    }
+    report
+}
+
+fn scan_roots(scanner: &mut Scanner, mut roots: BTreeMap<String, PathBuf>) {
+    if let Some(root) = roots.get("antigravity").cloned() {
+        roots.insert("gemini".into(), root);
+    }
+    roots.retain(|_, v| v.is_absolute());
+    scanner.scan(&roots);
+}
+
+// 平台面板只持久化按日合计，本机统计和导出仍以原始日志为准。
+pub(crate) fn panel_usage(
+    scanner: &mut Scanner,
+    roots: BTreeMap<String, PathBuf>,
+    provider: &str,
+    force: bool,
+) -> BTreeMap<String, (u64, u64)> {
+    // 切换日志目录后必须先重扫，不能将上一目录的内存快照写入新目录的历史。
+    if force || scanner.last_scan == 0 || scanner.scanned_roots.get(provider) != roots.get(provider)
+    {
+        scan_roots(scanner, roots);
+    }
+    let filter = Filter {
+        provider: provider.into(),
+        ..Default::default()
+    };
+    let mut days = BTreeMap::new();
+    for (row, _, day) in filter.matching(scanner) {
+        let (tokens, calls) = days.entry(day).or_insert((0, 0));
+        *tokens += row.total;
+        *calls += 1;
+    }
+    days
+}
+
+#[tauri::command]
+pub async fn scan_usage(
+    scanner: State<'_, SharedScanner>,
+    roots: BTreeMap<String, PathBuf>,
+) -> Result<(), String> {
+    let scanner = scanner.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut state = scanner.lock().map_err(|_| "扫描器不可用")?;
+        scan_roots(&mut state, roots);
+        Ok(())
+    })
+    .await
+    .map_err(|_| "扫描失败")?
+}
+
+#[tauri::command]
+pub async fn local_report(
+    scanner: State<'_, SharedScanner>,
+    filter: Filter,
+) -> Result<Report, String> {
+    let scanner = scanner.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = scanner.lock().map_err(|_| "扫描器不可用")?;
+        Ok(summarize(&state, &filter))
+    })
+    .await
+    .map_err(|_| "汇总失败")?
+}
+
+pub(super) fn workbook(scanner: &Scanner, filter: &Filter, path: &Path) -> Result<(), XlsxError> {
+    let report = summarize(scanner, filter);
+    let mut book = Workbook::new();
+    let sheet = book.add_worksheet().set_name("Summary")?;
+    sheet.write_row(
+        0,
+        0,
+        [
+            "Model",
+            "Requests",
+            "Input",
+            "Output",
+            "Cache read",
+            "Cache write",
+            "Total",
+            "Estimated USD",
+        ],
+    )?;
+    for (i, (name, row)) in report.by_model.iter().enumerate() {
+        let index = i as u32 + 1;
+        sheet.write_string(index, 0, name)?;
+        sheet.write_row(
+            index,
+            1,
+            [
+                row.calls as f64,
+                row.input as f64,
+                row.output as f64,
+                row.read as f64,
+                row.write as f64,
+                row.total as f64,
+            ],
+        )?;
+        if let Some(usd) = row.usd {
+            sheet.write_number(index, 7, usd)?;
+        }
+    }
+    sheet
+        .write_string(report.by_model.len() as u32 + 2, 0, "Incomplete records")?
+        .write_number(report.by_model.len() as u32 + 2, 1, report.issues as f64)?;
+    sheet.set_freeze_panes(1, 0)?.autofit();
+    let sheet = book.add_worksheet().set_name("Usage")?;
+    sheet.write_row(
+        0,
+        0,
+        [
+            "Time",
+            "Provider",
+            "Project",
+            "Model",
+            "Input",
+            "Output",
+            "Cache read",
+            "Cache write",
+            "Total",
+            "Duration (ms)",
+            "First token (ms)",
+        ],
+    )?;
+    let mut index = 0;
+    for (row, at, _) in filter.matching(scanner) {
+        index += 1;
+        // 字符串按文本单元格写入，项目名不能变成 Excel 公式。
+        sheet
+            .write_string(index, 0, at.to_rfc3339())?
+            .write_string(index, 1, &row.provider)?
+            .write_string(index, 2, &row.project)?
+            .write_string(index, 3, &row.model)?;
+        sheet.write_row(
+            index,
+            4,
+            [
+                row.input as f64,
+                row.output as f64,
+                row.read as f64,
+                row.write as f64,
+                row.total as f64,
+            ],
+        )?;
+        if let Some(v) = row.duration {
+            sheet.write_number(index, 9, v as f64)?;
+        }
+        if let Some(v) = row.first {
+            sheet.write_number(index, 10, v as f64)?;
+        }
+    }
+    sheet.set_freeze_panes(1, 0)?.autofit();
+    book.save(path)
+}
+
+#[tauri::command]
+pub async fn export_usage(
+    app: AppHandle,
+    scanner: State<'_, SharedScanner>,
+    filter: Filter,
+) -> Result<bool, String> {
+    let scanner = scanner.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(file) = app
+            .dialog()
+            .file()
+            .add_filter("Excel", &["xlsx"])
+            .set_file_name("TokenMeter.xlsx")
+            .blocking_save_file()
+        else {
+            return Ok(false);
+        };
+        let target = file.into_path().map_err(|_| "请选择本机路径")?;
+        if target
+            .extension()
+            .is_none_or(|e| !e.eq_ignore_ascii_case("xlsx"))
+        {
+            return Err("请保存为 .xlsx".into());
+        }
+        let state = scanner.lock().map_err(|_| "扫描器不可用")?;
+        workbook(&state, &filter, &target).map_err(|_| "导出失败，请检查文件是否被占用")?;
+        Ok(true)
+    })
+    .await
+    .map_err(|_| "导出失败")?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "比较同一批 365 天合成记录的报表延迟，不计日志解析和 IPC"]
+    fn report_performance() {
+        use std::{hint::black_box, time::Instant};
+        let mut scan = Scanner::default();
+        let base = DateTime::parse_from_rfc3339("2025-01-01T00:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        for i in 0..365 * 400 {
+            scan.rows.push(Arc::new(Row {
+                at: base + i * 216000,
+                provider: "codex".into(),
+                model: format!("model-{}", i % 4),
+                project: format!("project-{}", i % 17),
+                input: 80,
+                read: 25,
+                output: 20,
+                total: 100,
+                ..Default::default()
+            }));
+        }
+        for (name, start, end) in [
+            ("day", "2025-07-15", "2025-07-15"),
+            ("week", "2025-07-09", "2025-07-15"),
+            ("all", "", ""),
+        ] {
+            let f = Filter {
+                provider: "codex".into(),
+                start: start.into(),
+                end: end.into(),
+                interval: 5,
+                activity: name == "day",
+                ..Default::default()
+            };
+            let mut times = Vec::new();
+            for _ in 0..10 {
+                let begin = Instant::now();
+                let r = black_box(summarize(&scan, black_box(&f)));
+                times.push(begin.elapsed().as_micros());
+                assert_eq!(r.totals.total, r.totals.calls as u64 * 100);
+                assert_eq!((r.models.len(), r.projects.len()), (4, 17));
+                assert!(r.totals.calls > 0);
+                if name == "day" {
+                    assert_eq!(r.activity.len(), r.totals.calls);
+                }
+            }
+            let first = times.remove(0);
+            times.sort();
+            println!(
+                "{name}: first {first} us, median {} us ({times:?})",
+                times[4]
+            );
+        }
+    }
+    #[test]
+    fn date_index_matches_full_scan() {
+        // 模型/项目列表覆盖全时段；筛选、分页和导出必须使用同一条记录集合。
+        let mut scan = Scanner::default();
+        let base = 1709164800000_i64; // UTC 2024-02-29
+        for i in -120..=120 {
+            for offset in [-1, 0, 1] {
+                scan.rows.push(Arc::new(Row {
+                    at: base + i * 3600000 + offset,
+                    provider: if i % 4 == 0 { "claude" } else { "codex" }.into(),
+                    model: if i == -119 { "early" } else { "m" }.into(),
+                    project: if offset == 1 { "Alpha" } else { "beta" }.into(),
+                    total: i.unsigned_abs() + 1,
+                    ..Default::default()
+                }));
+            }
+        }
+        for (lo, hi) in [
+            ("", ""),
+            ("", "2024-02-29"),
+            ("2024-02-29", ""),
+            ("2024-02-29", "2024-02-29"),
+            ("2024-02-28", "2024-03-02"),
+            ("2024-03-02", "2024-02-28"),
+            ("2024-02-30", "2024-03-01"),
+            ("2024-2-28", ""),
+        ] {
+            for (provider, model, project) in [
+                ("", "", ""),
+                ("codex", "", ""),
+                ("claude", "m", " ALp "),
+                ("codex", "m", "beta"),
+                ("missing", "", ""),
+            ] {
+                let mut f = Filter {
+                    provider: provider.into(),
+                    model: model.into(),
+                    project: project.into(),
+                    start: lo.into(),
+                    end: hi.into(),
+                    ..Default::default()
+                };
+                let expected: Vec<_> = scan
+                    .rows
+                    .iter()
+                    .filter(|r| {
+                        let local = DateTime::from_timestamp_millis(r.at)
+                            .unwrap()
+                            .with_timezone(&Local)
+                            .date_naive()
+                            .to_string();
+                        (provider.is_empty() || provider == r.provider)
+                            && (model.is_empty() || model == r.model)
+                            && r.project
+                                .to_lowercase()
+                                .contains(&project.trim().to_lowercase())
+                            && local.as_str() >= lo
+                            && (hi.is_empty() || local.as_str() <= hi)
+                    })
+                    .collect();
+                for page in [0, 1, usize::MAX] {
+                    f.record_page = Some(page);
+                    let r = summarize(&scan, &f);
+                    assert_eq!(
+                        r.models.contains("early"),
+                        provider.is_empty() || provider == "codex"
+                    );
+                    assert_eq!(r.totals.calls, expected.len());
+                    assert_eq!(
+                        r.totals.total,
+                        expected.iter().map(|row| row.total).sum::<u64>()
+                    );
+                    assert!(r.records.iter().map(|row| row.at).eq(expected
+                        .iter()
+                        .rev()
+                        .skip(page.saturating_mul(50))
+                        .take(50)
+                        .map(|row| row.at)));
+                }
+            }
+        }
+    }
+    #[test]
+    fn panel_totals_follow_the_selected_log_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = BTreeMap::from([("codex".into(), dir.path().into())]);
+        let folder = dir.path().join("sessions");
+        fs::create_dir(&folder).unwrap();
+        fs::write(
+            folder.join("a.jsonl"),
+            format!("{}\n", super::super::tests::codex(1, 100)),
+        )
+        .unwrap();
+        let mut scanner = Scanner::default();
+        let days = panel_usage(&mut scanner, roots, "codex", false);
+        assert_eq!(days.values().next().unwrap().1, 1);
+        let other = tempfile::tempdir().unwrap();
+        let roots = BTreeMap::from([("codex".into(), other.path().into())]);
+        assert!(panel_usage(&mut scanner, roots, "codex", false).is_empty());
+    }
+
+    #[test]
+    fn scan_changes_invalidate_options() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = BTreeMap::from([("codex".into(), dir.path().into())]);
+        let folder = dir.path().join("sessions");
+        fs::create_dir(&folder).unwrap();
+        let mut scan = Scanner::default();
+        for i in 0..4 {
+            let path = folder.join(format!("{i}.jsonl"));
+            let model =
+                serde_json::json!({"type":"turn_context","payload":{"model":i.to_string()}});
+            let usage = super::super::tests::codex(i, 100);
+            fs::write(&path, format!("{model}\n{usage}\n")).unwrap();
+            scan.scan(&roots);
+            assert_eq!(summarize(&scan, &Filter::default()).models.len(), 1);
+            fs::remove_file(path).unwrap();
+            scan.scan(&roots);
+            assert!(summarize(&scan, &Filter::default()).models.is_empty());
+        }
+    }
+    #[test]
+    fn grouping_by_session_or_calendar_day_keeps_totals() {
+        let mut scan = Scanner::default();
+        for (id, n) in [("one", 10), ("two", 20), ("one", 30)] {
+            scan.rows.push(Arc::new(Row {
+                provider: "codex".into(),
+                session_tag: session_tag(id),
+                model: "a".into(),
+                total: n,
+                at: 1700000000000,
+                ..Default::default()
+            }));
+        }
+        let mut f = Filter {
+            group: "session".into(),
+            ..Default::default()
+        };
+        let s = summarize(&scan, &f);
+        assert_eq!(s.grouped["codex"].len(), 2);
+        assert!(s.grouped["codex"].values().any(|v| v.total == 40));
+        f.group = "day".into();
+        assert_eq!(
+            summarize(&scan, &f).grouped["codex"]
+                .values()
+                .next()
+                .unwrap()
+                .total,
+            60
+        );
+        f.group = "daily_model".into();
+        assert_eq!(
+            summarize(&scan, &f).grouped.values().next().unwrap()["a"].total,
+            60
+        );
+    }
+    #[test]
+    fn daily_activity_preserves_model_timing_and_clamps_cache_per_request() {
+        let mut scan = Scanner::default();
+        let stamp = Local::now();
+        let day = stamp.date_naive().to_string();
+        for read in [120, 20] {
+            scan.rows.push(Arc::new(Row {
+                provider: "codex".into(),
+                model: "alpha".into(),
+                at: stamp.timestamp_millis(),
+                input: 80,
+                read,
+                output: 250,
+                total: 330,
+                duration: Some(2600),
+                first: Some(600),
+                ..Default::default()
+            }));
+        }
+        let mut filter = Filter {
+            provider: "codex".into(),
+            start: day.clone(),
+            end: day,
+            ..Default::default()
+        };
+        assert!(summarize(&scan, &filter).activity.is_empty());
+        filter.activity = true;
+        let rows = summarize(&scan, &filter).activity;
+        assert_eq!((rows[0].read, rows[0].miss, rows[1].miss), (80, 0, 60));
+        assert_eq!(
+            (rows[1].model.as_str(), rows[1].duration, rows[1].first),
+            ("alpha", Some(2600), Some(600))
+        );
+    }
+    #[test]
+    fn group_and_records_match_the_project_filter() {
+        let mut scanner = Scanner::default();
+        for i in 0..55 {
+            scanner.rows.push(Arc::new(Row {
+                at: 1700000000000 + i * 1000,
+                provider: if i == 0 { "zcode" } else { "codex" }.into(),
+                model: "sample".into(),
+                project: if i == 1 { "unrelated" } else { "TokenMeter" }.into(),
+                input: 80,
+                read: 20,
+                output: 20,
+                total: 100,
+                ..Default::default()
+            }));
+        }
+        let mut filter = Filter {
+            project: "meter".into(),
+            group: "model".into(),
+            ..Default::default()
+        };
+        let report = summarize(&scanner, &filter);
+        assert!(report.records.is_empty());
+        assert_eq!(report.totals.calls, 54);
+        assert_eq!(report.grouped["codex"]["sample"].calls, 53);
+        assert_eq!(
+            (report.eligible_input, report.eligible_read),
+            (53 * 80, 53 * 20)
+        );
+        filter.record_page = Some(0);
+        let first = summarize(&scanner, &filter);
+        assert_eq!(first.records.len(), 50);
+        assert_eq!(first.records[0].at, 1700000054000);
+        filter.record_page = Some(1);
+        assert_eq!(summarize(&scanner, &filter).records.len(), 4);
+    }
+}

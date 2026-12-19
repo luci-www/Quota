@@ -1,0 +1,187 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      replace_existing:
+        description: "替换当前版本的已发布 Release（更新标签和附件）"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tokenmeter-main-release
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+
+    steps:
+      # 完整提交 SHA 可避免可变标签被重写后把未审查代码带入发布流水线。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve release target
+        id: target
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = node -p "require('./package.json').version"
+          if ($LASTEXITCODE -ne 0 -or -not $version) { throw "Cannot read application version" }
+          if ($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$') {
+            throw "Application version is invalid"
+          }
+          $tag = "v$version"
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            if ("${{ inputs.replace_existing }}" -ne "true") { throw "Confirm replacement of the existing release" }
+            if ($env:GITHUB_REF_TYPE -ne "branch") { throw "Select a branch for the hotfix build" }
+            $notes = "release-notes/$tag.md"
+            if (-not (Test-Path -LiteralPath $notes -PathType Leaf) -or
+                -not (Get-Content -LiteralPath $notes -Raw).Trim()) { throw "Release notes are missing" }
+            $draft = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft --jq .isDraft
+            if ($LASTEXITCODE -ne 0 -or $draft -ne "false") { throw "Published release $tag not found" }
+            $previous = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha
+            if ($LASTEXITCODE -ne 0 -or -not $previous) { throw "Cannot read existing tag $tag" }
+            "previous_tag=$previous" >> $env:GITHUB_OUTPUT
+          } elseif ($env:GITHUB_REF_NAME -ne $tag) {
+            throw "Tag does not match application version $version"
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test application
+        run: |
+          npm run audit:desktop
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --manifest-path src-tauri/Cargo.toml --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm test
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build Inno Setup installer
+        run: npm run package
+
+      - name: Smoke test installed application
+        shell: pwsh
+        run: |
+          $setup = Resolve-Path "dist-installer/TokenMeter-Setup-v*-x64.exe"
+          $installDir = Join-Path $env:RUNNER_TEMP "TokenMeter Smoke Install"
+          $arguments = @(
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/NOICONS",
+            "/DIR=`"$installDir`""
+          )
+          $install = Start-Process $setup -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer exited with $($install.ExitCode)" }
+          New-Item -ItemType Directory -Force (Join-Path $installDir "data") | Out-Null
+          Set-Content (Join-Path $installDir "data/preserve-marker.txt") "keep"
+          $overwrite = Start-Process $setup -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+          if ($overwrite.ExitCode -ne 0) { throw "Overwrite install exited with $($overwrite.ExitCode)" }
+          if (-not (Test-Path (Join-Path $installDir "data/preserve-marker.txt"))) {
+            throw "Overwrite install removed user data"
+          }
+          # 同版本热补丁依赖安装记录；真实覆盖安装后核对安装包和主程序摘要。
+          $receiptPath = Join-Path $installDir ".tokenmeter-install-receipt"
+          if (-not (Test-Path -LiteralPath $receiptPath)) { throw "Installation receipt missing" }
+          $receipt = @(Get-Content -LiteralPath $receiptPath)
+          $setupSha = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+          $appSha = (Get-FileHash -LiteralPath (Join-Path $installDir "TokenMeter.exe") -Algorithm SHA256).Hash
+          $version = "${{ steps.target.outputs.tag }}" -replace '^v', ''
+          if ($receipt.Count -ne 3 -or $receipt[0] -ne $version -or
+              $receipt[1] -ne $setupSha -or $receipt[2] -ne $appSha) {
+            throw "Installation receipt does not match the installed package"
+          }
+          node scripts/package-desktop.mjs --smoke (Join-Path $installDir "TokenMeter.exe")
+
+      - name: Move existing hotfix tag after validation
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+          PREVIOUS_TAG: ${{ steps.target.outputs.previous_tag }}
+        run: |
+          # 构建期间分支或标签发生变化时停止，避免覆盖其他发布。
+          $branch = [Uri]::EscapeDataString($env:GITHUB_REF_NAME)
+          $head = gh api "repos/$env:GITHUB_REPOSITORY/commits/$branch" --jq .sha
+          if ($LASTEXITCODE -ne 0 -or $head -ne $env:GITHUB_SHA) { throw "Selected branch changed during the build" }
+          $current = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$env:RELEASE_TAG" --jq .object.sha
+          if ($LASTEXITCODE -ne 0 -or $current -ne $env:PREVIOUS_TAG) { throw "Release tag changed during the build" }
+          $tagObject = gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/tags" `
+            -f "tag=$env:RELEASE_TAG" -f "message=Release $env:RELEASE_TAG hotfix" `
+            -f "object=$env:GITHUB_SHA" -f "type=commit" `
+            -f "tagger[name]=github-actions[bot]" `
+            -f "tagger[email]=41898282+github-actions[bot]@users.noreply.github.com" --jq .sha
+          if ($LASTEXITCODE -ne 0 -or -not $tagObject) { throw "Cannot create annotated hotfix tag" }
+          gh api --method PATCH "repos/$env:GITHUB_REPOSITORY/git/refs/tags/$env:RELEASE_TAG" `
+            -f "sha=$tagObject" -F force=true
+          if ($LASTEXITCODE -ne 0) { throw "Cannot update hotfix tag" }
+
+      - name: Determine release channel
+        id: channel
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.target.outputs.tag }}"
+          if ($tag -match "-") {
+            "is_prerelease=true" >> $env:GITHUB_OUTPUT
+            "make_latest=false" >> $env:GITHUB_OUTPUT
+          } else {
+            "is_prerelease=false" >> $env:GITHUB_OUTPUT
+            "make_latest=true" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Resolve release notes
+        id: notes
+        shell: pwsh
+        run: |
+          $path = "release-notes/${{ steps.target.outputs.tag }}.md"
+          # Release 正文需要保持仓库里原有的人写风格；有对应文件时优先使用，
+          # 避免 action 只上传附件却生成空白正文。
+          if (Test-Path $path) {
+            "has_body=true" >> $env:GITHUB_OUTPUT
+            "body_path=$path" >> $env:GITHUB_OUTPUT
+          } else {
+            "has_body=false" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Publish GitHub Release
+        if: steps.notes.outputs.has_body == 'true'
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: ${{ steps.target.outputs.tag }}
+          name: TokenMeter ${{ steps.target.outputs.tag }}
+          draft: false
+          prerelease: ${{ steps.channel.outputs.is_prerelease }}
+          make_latest: ${{ steps.channel.outputs.make_latest }}
+          body_path: ${{ steps.notes.outputs.body_path }}
+          files: |
+            dist-installer/TokenMeter-Setup-v*-x64.exe
+            dist-installer/SHA256SUMS.txt
+
+      - name: Publish GitHub Release Without Body
+        if: steps.notes.outputs.has_body != 'true'
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: ${{ steps.target.outputs.tag }}
+          name: TokenMeter ${{ steps.target.outputs.tag }}
+          draft: false
+          prerelease: ${{ steps.channel.outputs.is_prerelease }}
+          make_latest: ${{ steps.channel.outputs.make_latest }}
+          files: |
+            dist-installer/TokenMeter-Setup-v*-x64.exe
+            dist-installer/SHA256SUMS.txt

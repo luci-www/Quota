@@ -1,0 +1,57 @@
+name: ci
+
+on:
+  push:
+    branches:
+      - master
+      - "fix/**"
+      - "release/**"
+      - "codex/tokenmeter-v2"
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: windows-latest
+    timeout-minutes: 35
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install desktop dependencies
+        run: npm ci
+
+      - name: Check desktop sources and dependencies
+        run: |
+          npm run audit:desktop
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo fmt --manifest-path src-tauri/Cargo.toml --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Exercise Vue interactions in Chrome
+        run: npm test
+
+      - name: Build and smoke test both WebViews
+        run: |
+          npm run tauri -- build --debug --no-bundle -- --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/package-desktop.mjs --smoke src-tauri/target/debug/TokenMeter.exe
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Audit pet dependencies
+        run: dotnet restore pet_host/TokenMeter.Pet.csproj -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror:NU1901,NU1902,NU1903,NU1904
+
+      - name: Build pet host and bundled core
+        run: dotnet build pet_host/TokenMeter.Pet.csproj --no-restore --configuration Release

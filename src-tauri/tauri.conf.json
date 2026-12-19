@@ -1,0 +1,55 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Quota",
+  "identifier": "com.quota.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist/frontend"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Quota",
+        "width": 460,
+        "height": 612,
+        "minWidth": 440,
+        "maxWidth": 560,
+        "minHeight": 252,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "center": true,
+        "visible": false,
+        "decorations": false,
+        "noRedirectionBitmap": true,
+        "transparent": true
+      },
+      {
+        "label": "floating",
+        "title": "Quota · 悬浮窗",
+        "url": "index.html#floating",
+        "width": 88,
+        "height": 88,
+        "resizable": false,
+        "visible": false,
+        "noRedirectionBitmap": true,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "decorations": false,
+        "shadow": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../assets/TokenMeter.ico"]
+  }
+}
