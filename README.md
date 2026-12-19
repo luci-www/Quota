@@ -22,8 +22,8 @@ Monitor the quota and usage of 30+ AI coding providers in a single always-on des
 
 ## Features
 
-- **Online quota for 30+ providers** — API key, cookie, browser-session (CDP) and custom JSON mappings, with multiple accounts and profiles. Sensitive fields live only in the Windows Credential Manager — never in config files or the frontend.
-- **Desktop panel** — a 460×612 desktop-layer floating window that behaves like a desktop widget: it stays below ordinary windows and is visible when you peek at the desktop. Draggable, pin-lockable position, and an ✕ button that quits the app entirely.
+- **Online quota for 30+ providers** — API key, cookie, browser-session (CDP) and custom JSON mappings, with multiple accounts and profiles. Readings refresh immediately after signing in or testing a connection. Sensitive fields live only in the Windows Credential Manager — never in config files or the frontend.
+- **Desktop panel** — a 460×612 desktop-layer floating window that behaves like a desktop widget: it stays below ordinary windows and is visible when you peek at the desktop. Draggable, pin-lockable position, and an ✕ button (or Alt+F4) that quits the app entirely — no system-tray icon.
 - **Alerts** — desktop notifications (low-quota thresholds, quiet hours, recovery reminders) and Webhooks; platform announcements, peak/valley and usage forecasts.
 - **Local statistics** — aggregates logs from 16 CLI/desktop tools (Codex, Claude Code, Gemini CLI, Antigravity, Qwen Code, ZCode desktop/CLI, DeepSeek Harness, Qoder CN, CodeBuddy Code, Kimi, MiniMax, MiMo, TRAE, Doubao CLI, DeepCode) by day / project / model / minute, with paging and Excel export.
 - **Automatic updates** — installs new versions from GitHub Releases with SHA-256 verification.

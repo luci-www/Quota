@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch, watchEffect } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { getCurrentWindow, currentMonitor, availableMonitors, PhysicalSize, PhysicalPosition } from '@tauri-apps/api/window'
 import codexMark from '../assets/providers/codex.svg'
 import { invoke } from '@tauri-apps/api/core'
@@ -26,7 +26,6 @@ import {
   error,
   icon,
   message,
-  notify,
   reorderEntries,
   page,
   prefs,
@@ -336,10 +335,6 @@ onMounted(async () => {
   await listen('panel-shown', refreshSurface)
   await win.onScaleChanged(refreshSurface)
   watch(() => prefs.value.glass, refreshSurface, { immediate: true })
-  watchEffect(() => {
-    const titles = ['打开 Quota', '显示/隐藏', '刷新', '设置', '退出'].map(t)
-    void invoke('localize_tray', { titles }).catch(notify)
-  })
   if (prefs.value.updates) void checkUpdates(true)
   await invoke('show_panel')
 })

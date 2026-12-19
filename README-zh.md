@@ -22,8 +22,8 @@
 
 ## 功能
 
-- **在线额度**：30+ 家供应商（API Key / Cookie / 浏览器会话 CDP / 自定义 JSON 映射），多账户与档案；敏感字段仅存 Windows 凭据管理器，不写入配置或前端。
-- **桌面面板**：460×612 的桌面级浮窗，像桌面格子一样位于普通窗口之下、仅查看桌面时可见；支持拖动、图钉锁定位置，右上角叉号直接退出程序。
+- **在线额度**：30+ 家供应商（API Key / Cookie / 浏览器会话 CDP / 自定义 JSON 映射），多账户与档案；登录或测试连接完成后立即刷新额度读数；敏感字段仅存 Windows 凭据管理器，不写入配置或前端。
+- **桌面面板**：460×612 的桌面级浮窗，像桌面格子一样位于普通窗口之下、仅查看桌面时可见；支持拖动、图钉锁定位置，右上角叉号或 Alt+F4 直接退出程序，无系统托盘图标。
 - **提醒**：桌面通知（低额度阈值、静默时段、恢复提醒）与 Webhook，支持平台公告、峰谷与消耗预测。
 - **本机统计**：聚合 16 家 CLI / 桌面端日志（Codex、Claude Code、Gemini CLI、Antigravity、Qwen Code、ZCode 桌面端/CLI、DeepSeek Harness、Qoder CN、CodeBuddy Code、Kimi、MiniMax、MiMo、TRAE、豆包 CLI、DeepCode），按日 / 项目 / 模型 / 分钟聚合、分页、Excel 导出。
 - **自动更新**：从 GitHub Releases 安装新版本，SHA-256 校验。

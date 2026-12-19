@@ -22,22 +22,13 @@ use settings::{
 };
 use usage::report::{export_usage, local_report, scan_usage, SharedScanner};
 
-use tauri::{
-    menu::{Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, WindowEvent,
-};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS},
     System::Threading::CreateMutexW,
 };
 
-fn panel_visible(app: AppHandle) -> bool {
-    app.get_webview_window("main")
-        .is_some_and(|w| w.is_visible().unwrap_or(false))
-}
-
-/// 关闭整个程序（桌面面板右上角叉号、Alt+F4 与托盘退出走同一路径）。
+/// 关闭整个程序（桌面面板右上角叉号与 Alt+F4 走同一路径）。
 #[tauri::command]
 fn close_program(app: AppHandle) {
     app.exit(0);
@@ -65,16 +56,6 @@ fn show_panel(app: AppHandle, page: Option<String>) {
     }
 }
 
-struct TrayItems([MenuItem<tauri::Wry>; 5]);
-
-#[tauri::command]
-fn localize_tray(app: AppHandle, titles: [String; 5]) {
-    if let Some(items) = app.try_state::<TrayItems>() {
-        for (entry, title) in items.0.iter().zip(titles) {
-            let _ = entry.set_text(title);
-        }
-    }
-}
 #[tauri::command]
 fn holiday_notice(language: String) -> Result<(), String> {
     let url=match language.as_str(){
@@ -103,58 +84,9 @@ fn provider_home(provider: String) -> Result<(), String> {
         .map(|_| ())
         .map_err(|_| "无法打开平台页面".into())
 }
-fn toggle_window(app: &AppHandle) {
-    if panel_visible(app.clone()) {
-        // 托盘仅切换桌面面板显隐；关闭程序请使用面板右上角叉号或托盘“退出”。
-        if let Some(main) = app.get_webview_window("main") {
-            let _ = main.hide();
-        }
-    } else {
-        show_panel(app.clone(), None);
-    }
-}
 fn app_icon() -> tauri::Result<tauri::image::Image<'static>> {
-    // 直接内嵌新版 PNG，避免 Windows 图标资源/缓存导致托盘仍显示旧图标。
+    // 直接内嵌新版 PNG，避免 Windows 图标资源/缓存导致窗口仍显示旧图标。
     tauri::image::Image::from_bytes(include_bytes!("../../assets/icon-48.png"))
-}
-
-fn tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "打开 Quota", true, None::<&str>)?;
-    let toggle = MenuItem::with_id(app, "toggle", "显示/隐藏", true, None::<&str>)?;
-    let sync = MenuItem::with_id(app, "refresh", "立即刷新", true, None::<&str>)?;
-    let settings = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
-    let exit = MenuItem::with_id(app, "exit", "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &toggle, &sync, &settings, &exit])?;
-    app.manage(TrayItems([open, toggle, sync, settings, exit]));
-    TrayIconBuilder::with_id("quota")
-        .icon(app_icon()?)
-        .tooltip("Quota")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => show_panel(app.clone(), None),
-            "toggle" => toggle_window(app),
-            "settings" => show_panel(app.clone(), Some("settings".into())),
-            "refresh" => {
-                let _ = app.emit_to("main", "refresh", ());
-            }
-            "exit" => app.exit(0),
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if matches!(
-                event,
-                TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                }
-            ) {
-                toggle_window(tray.app_handle());
-            }
-        })
-        .build(app)?;
-    Ok(())
 }
 
 struct Smoke(std::sync::atomic::AtomicU8);
@@ -229,7 +161,6 @@ fn main() {
         .manage(store)
         .invoke_handler({
             let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
-                localize_tray,
                 provider_home,
                 login::start_login,
                 login::cancel_login,
@@ -284,7 +215,6 @@ fn main() {
                 });
                 return Ok(());
             }
-            tray(app.handle())?;
             // 主面板初始隐藏创建，等前端调用 show_panel 时先 show 再挂到桌面层。
             if let Some(main) = app.get_webview_window("main") {
                 if let Ok(icon) = app_icon() {

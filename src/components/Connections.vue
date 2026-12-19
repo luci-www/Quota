@@ -21,6 +21,7 @@ import {
   providerLabel,
   platformEntries,
   quotaCatalogProviders,
+  refresh,
   reorderEntries,
   shortName,
   extraPins,
@@ -53,15 +54,17 @@ async function signIn() {
   const run = ++generation
   try {
     if (signingIn.value) {
+      const accountId = current.value?.id
       await invoke('finish_login', {
         provider: key,
-        accountId: current.value?.id,
+        accountId,
         name: title.value,
         pinned: formPinned.value,
       })
       if (run === generation) {
         cancel()
         page.value = 'overview'
+        void refresh(accountId)
       }
     } else {
       await invoke('start_login', { provider: key })
@@ -536,6 +539,7 @@ async function quotaBrowserComplete() {
     await invoke('quota_browser_complete', { id: quotaAccount.value.id })
     await refreshBrowserState()
     quotaVerified.value = true
+    void refresh(quotaAccount.value.id)
   } catch (e) {
     quotaFailure.value = String(e)
   }
