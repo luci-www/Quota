@@ -574,5 +574,19 @@
   "等待采集": ["Waiting for data", "等待採集", "データ取得待ち", "데이터 수집 대기"],
   "还没有连接平台": ["No platform connected", "尚未連接平台", "プラットフォーム未接続", "연결된 플랫폼 없음"],
   "暂时无法更新": ["Update unavailable", "暫時無法更新", "一時的に更新できません", "일시적으로 업데이트할 수 없음"],
-  "本地优先的 Windows 用量与额度面板：30 家在线额度源、16 家本机 CLI 统计与 3 款内置动态桌宠。": ["Local-first Windows usage and quota panel: 30 online quota sources, 16 local CLI trackers, and 3 built-in animated desktop pets.", "本地優先的 Windows 用量與額度面板：30 家線上額度源、16 家本機 CLI 統計與 3 款內建動態桌寵。", "ローカル優先の Windows 使用量・枠パネル：30 のオンライン枠ソース、16 のローカル CLI 集計、3 種の内蔵デスクトップペット。", "로컬 우선 Windows 사용량·할당량 패널: 온라인 할당량 소스 30개, 로컬 CLI 집계 16개, 내장 동적 데스크톱 펫 3종."]
+  "本地优先的 Windows 用量与额度面板：30 家在线额度源、16 家本机 CLI 统计与 3 款内置动态桌宠。": ["Local-first Windows usage and quota panel: 30 online quota sources, 16 local CLI trackers, and 3 built-in animated desktop pets.", "本地優先的 Windows 用量與額度面板：30 家線上額度源、16 家本機 CLI 統計與 3 款內建動態桌寵。", "ローカル優先の Windows 使用量・枠パネル：30 のオンライン枠ソース、16 のローカル CLI 集計、3 種の内蔵デスクトップペット。", "로컬 우선 Windows 사용량·할당량 패널: 온라인 할당량 소스 30개, 로컬 CLI 집계 16개, 내장 동적 데스크톱 펫 3종."],
+  "内置 3 款动态桌宠，并支持导入自己的 DyberPet 桌宠。无需下载扩展包；开启后会出现在桌面右下角，可拖动、点击互动、右键打开菜单。": ["3 built-in animated pets,  plus import your own DyberPet pet. No extension download needed; once enabled it appears at the bottom-right of the desktop and supports dragging,  click interactions,  and a right-click menu.", "內建 3 款動態桌寵，並支援匯入自己的 DyberPet 桌寵。無需下載擴充包；開啟後會出現在桌面右下角，可拖曳、點擊互動、右鍵開啟選單。", "3 種の内蔵デスクトップペットに加え、独自の DyberPet ペットをインポートできます。拡張パックのダウンロードは不要。有効にするとデスクトップ右下に表示され、ドラッグ・クリック操作・右クリックメニューに対応します。", "내장 동적 펫 3종과 함께 나만의 DyberPet 펫을 가져올 수 있습니다. 확장팩 다운로드가 필요 없으며,  활성화하면 바탕 화면 오른쪽 아래에 나타나 드래그,  클릭 상호작용,  우클릭 메뉴를 지원합니다."],
+  "选择桌宠文件夹": ["Choose pet folder", "選擇桌寵資料夾", "ペットのフォルダーを選択", "펫 폴더 선택"],
+  "选择桌宠压缩包": ["Choose pet archive", "選擇桌寵壓縮檔", "ペットの ZIP を選択", "펫 압축 파일 선택"],
+  "确定移除桌宠“{name}”？": ["Remove pet “{name}”?", "確定移除桌寵「{name}」？", "ペット「{name}」を削除しますか？", "펫 “{name}”을(를) 제거할까요?"],
+  "自定义桌宠": ["Custom pet", "自訂桌寵", "カスタムペット", "사용자 지정 펫"],
+  "作者：": ["By ", "作者：", "作者：", "작성자: "],
+  "帧": ["frames", "幀", "フレーム", "프레임"],
+  "移除这个桌宠": ["Remove this pet", "移除這隻桌寵", "このペットを削除", "이 펫 제거"],
+  "导入自己的桌宠": ["Import your own pet", "匯入自己的桌寵", "独自のペットをインポート", "내 펫 가져오기"],
+  "支持 DyberPet 桌宠文件夹（含 pet_conf.json 与 action/action.dyberpet）或 ZIP 压缩包。导入后提取待机、拖动、点击与随机动作，由 Quota 原生播放。": ["Supports a DyberPet pet folder (with pet_conf.json and action/action.dyberpet) or a ZIP archive. Idle,  drag,  click and random animations are extracted and played natively by Quota.", "支援 DyberPet 桌寵資料夾（含 pet_conf.json 與 action/action.dyberpet）或 ZIP 壓縮檔。匯入後擷取待機、拖曳、點擊與隨機動作，由 Quota 原生播放。", "DyberPet ペットのフォルダー（pet_conf.json と action/action.dyberpet を含む）または ZIP に対応。インポート後、待機・ドラッグ・クリック・ランダム動作を抽出し、Quota がネイティブに再生します。", "DyberPet 펫 폴더(pet_conf.json 및 action/action.dyberpet 포함) 또는 ZIP 압축 파일을 지원합니다. 가져오면 대기,  드래그,  클릭,  랜덤 동작을 추출해 Quota가 기본으로 재생합니다."],
+  "导入文件夹": ["Import folder", "匯入資料夾", "フォルダーをインポート", "폴더 가져오기"],
+  "导入 ZIP": ["Import ZIP", "匯入 ZIP", "ZIP をインポート", "ZIP 가져오기"],
+  "正在解析动画帧，请稍候…": ["Parsing animation frames…", "正在解析動畫幀，請稍候…", "アニメーションフレームを解析中…", "애니메이션 프레임을 분석하는 중…"],
+  "导入的 DyberPet 桌宠会播放待机、拖动、点击互动与随机动作。": ["Imported DyberPet pets play idle,  drag,  click interaction and random animations.", "匯入的 DyberPet 桌寵會播放待機、拖曳、點擊互動與隨機動作。", "インポートした DyberPet ペットは待機・ドラッグ・クリック操作・ランダム動作を再生します。", "가져온 DyberPet 펫은 대기,  드래그,  클릭 상호작용,  랜덤 동작을 재생합니다."]
 }

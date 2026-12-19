@@ -1,6 +1,7 @@
 // 始终使用 Windows 子系统（仅测试构建保留控制台），避免 debug 构建弹出命令行窗口。
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod pet;
+mod pet_custom;
 mod pet_import;
 use pet::{change_pet, import_pet_host, pet_ready, pet_state, SharedHosts};
 mod updates;
@@ -419,6 +420,23 @@ fn rendered(app: AppHandle, window: tauri::WebviewWindow, ok: bool, echoed: bool
 }
 
 fn main() {
+    // CLI：导入 DyberPet 桌宠（供设置页之外的批量/脚本使用），不启动界面也不占用单实例互斥量。
+    let cli_args: Vec<String> = std::env::args().collect();
+    if let Some(pos) = cli_args.iter().position(|a| a == "--import-pet") {
+        let path = cli_args
+            .get(pos + 1)
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default();
+        let enable = cli_args.iter().any(|a| a == "--enable");
+        match pet_custom::cli_import(&path, enable) {
+            Ok(line) => println!("{line}"),
+            Err(error) => {
+                eprintln!("IMPORT_FAILED {error}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
     let smoke = std::env::args().any(|a| a == "--smoke-test");
     // 与 1.x 共用互斥量，阻止不同版本并发写同一数据目录。
     let name: Vec<_> = if smoke {
@@ -448,9 +466,13 @@ fn main() {
         settings::Store::open().expect("无法打开 Quota 设置")
     };
     crate::quota::runtime::init(store.dir.clone());
+    let asset_dir = store.dir.clone();
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .register_uri_scheme_protocol("quota-pet", move |_ctx, request| {
+            pet_custom::serve_asset(&asset_dir, request.uri().path())
+        })
         .manage(SharedScanner::default())
         .manage(SharedMonitor::default())
         .manage(SharedHosts::default())
@@ -500,6 +522,10 @@ fn main() {
                 change_pet,
                 import_pet_host,
                 pet_import::import_dyberpet_pet,
+                pet_custom::custom_pets,
+                pet_custom::custom_pet,
+                pet_custom::import_custom_pet,
+                pet_custom::remove_custom_pet,
                 quota::commands::quota_catalog,
                 quota::commands::quota_test_connection,
                 quota::commands::quota_browser_open,
@@ -532,6 +558,8 @@ fn main() {
                             | "show_panel"
                             | "pet_ready"
                             | "pet_state"
+                            | "custom_pets"
+                            | "custom_pet"
                     ),
                     _ => false,
                 };

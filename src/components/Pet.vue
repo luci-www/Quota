@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { currentMonitor, getCurrentWindow, PhysicalPosition } from '@tauri-apps/api/window'
 import { invoke } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { t } from '../i18n'
 import {
   active,
@@ -15,6 +16,23 @@ import {
 } from '../state'
 import PetArt from './PetArt.vue'
 
+type FrameAction = { frames: string[]; interval_ms: number }
+type CustomPet = {
+  id: string
+  name: string
+  author: string
+  intro: string
+  preview: string
+  canvas_w: number
+  canvas_h: number
+  actions: Record<string, FrameAction>
+}
+type CustomSummary = {
+  id: string
+  role: string
+  name: string
+  preview: string
+}
 const ROLES = [
   { key: 'bean', name: '小豆' },
   { key: 'cat', name: '小橘猫' },
@@ -27,8 +45,18 @@ const slot = computed(() => {
 })
 const role = computed(() => {
   const current = prefs.value?.pets?.[slot.value] || 'bean'
-  return ROLES.some((r) => r.key === current) ? current : 'bean'
+  if (ROLES.some((r) => r.key === current)) return current
+  if (current.startsWith('dyber:')) return current
+  return 'bean'
 })
+const artRole = computed(() => (ROLES.some((r) => r.key === role.value) ? role.value : 'bean'))
+const customId = computed(() => (role.value.startsWith('dyber:') ? role.value.slice(6) : ''))
+const customPet = ref<CustomPet | null>(null)
+const customList = ref<CustomSummary[]>([])
+const menuRoles = computed(() => [
+  ...ROLES.map((r) => ({ key: r.key, name: r.name, builtin: true })),
+  ...customList.value.map((p) => ({ key: p.role, name: p.name, builtin: false })),
+])
 const account = computed(() => active.value)
 const reading = computed(() => status(account.value)?.data)
 const providerName = computed(() => (account.value ? providerLabel(account.value.provider) : 'Quota'))
@@ -51,6 +79,113 @@ const bubbleEnabled = ref(localStorage.getItem('quota.pet.bubble') !== '0')
 const bubbleVisible = computed(() => bubbleEnabled.value || hovered.value || menu.value)
 const positionKey = computed(() => `quota.pet.pos.${slot.value}`)
 
+// ── 自定义桌宠帧动画 ──────────────────────────────────────────────
+const actionName = ref('default')
+const frameIndex = ref(0)
+const currentAction = computed<FrameAction | null>(() => {
+  const pet = customPet.value
+  if (!pet) return null
+  const wanted = pet.actions[actionName.value]
+  if (wanted?.frames?.length) return wanted
+  return pet.actions['default']?.frames?.length ? pet.actions['default'] : null
+})
+const currentFrame = computed(() => {
+  const action = currentAction.value
+  if (!action?.frames.length) return ''
+  return action.frames[frameIndex.value % action.frames.length]
+})
+let frameTimer: number | undefined
+let idleTimer: number | undefined
+let unlistenCustom: UnlistenFn | undefined
+function stopFrames() {
+  if (frameTimer !== undefined) {
+    window.clearTimeout(frameTimer)
+    frameTimer = undefined
+  }
+}
+function playAction(name: string, loop: boolean) {
+  const pet = customPet.value
+  if (!pet) return
+  stopFrames()
+  const next = pet.actions[name]?.frames?.length ? name : 'default'
+  actionName.value = next
+  frameIndex.value = 0
+  const action = pet.actions[next]
+  if (!action?.frames.length) return
+  let i = 0
+  const step = () => {
+    const current = customPet.value?.actions[actionName.value]
+    if (!current?.frames.length) return
+    frameIndex.value = i
+    i += 1
+    if (i >= current.frames.length) {
+      if (loop) i = 0
+      else {
+        playAction('default', true)
+        return
+      }
+    }
+    frameTimer = window.setTimeout(step, Math.max(20, current.interval_ms || 60))
+  }
+  step()
+}
+function preloadFrames(frames: string[]) {
+  for (const src of frames) {
+    const img = new Image()
+    img.src = src
+  }
+}
+function scheduleIdle() {
+  clearTimeout(idleTimer)
+  idleTimer = window.setTimeout(() => {
+    const pet = customPet.value
+    if (
+      pet &&
+      !drag &&
+      !menu.value &&
+      actionName.value === 'default' &&
+      prefs.value.pets[slot.value] === role.value
+    ) {
+      const candidates = ['lookleft', 'lookright', 'patpat', 'nap_loop', 'play_phone_loop'].filter(
+        (key) => pet.actions[key]?.frames.length,
+      )
+      if (candidates.length) {
+        const pick = candidates[Math.floor(Math.random() * candidates.length)]
+        playAction(pick, false)
+      }
+    }
+    scheduleIdle()
+  }, 14000 + Math.random() * 10000)
+}
+watch(
+  customId,
+  async (id, _, onCleanup) => {
+    stopFrames()
+    customPet.value = null
+    actionName.value = 'default'
+    frameIndex.value = 0
+    if (!id) return
+    let cancelled = false
+    onCleanup(() => {
+      cancelled = true
+    })
+    try {
+      const data = await invoke<CustomPet>('custom_pet', { id })
+      if (cancelled) return
+      customPet.value = data
+      preloadFrames([
+        ...(data.actions['default']?.frames || []),
+        ...(data.actions['drag']?.frames || []),
+        ...(data.actions['patpat']?.frames || []),
+      ])
+      playAction('default', true)
+    } catch {
+      if (!cancelled) customPet.value = null
+    }
+  },
+  { immediate: true },
+)
+
 let bounceTimer: number | undefined
 function tap() {
   bounce.value = false
@@ -62,6 +197,9 @@ function tap() {
   if (!bubbleEnabled.value) {
     bubbleEnabled.value = true
     localStorage.setItem('quota.pet.bubble', '1')
+  }
+  if (customPet.value?.actions['patpat']?.frames.length) {
+    playAction('patpat', false)
   }
 }
 function openPanel() {
@@ -122,28 +260,41 @@ function pointerMove(e: PointerEvent) {
   const dx = e.screenX - drag.startX
   const dy = e.screenY - drag.startY
   if (!drag.moved && Math.hypot(dx, dy) < 4) return
+  if (!drag.moved && customPet.value?.actions['drag']?.frames.length) {
+    playAction('drag', true)
+  }
   drag.moved = true
   const x = Math.round(drag.wx + dx * scale.value)
   const y = Math.round(drag.wy + dy * scale.value)
   position.value = new PhysicalPosition(x, y)
   void win.setPosition(position.value)
 }
-function pointerUp(e: PointerEvent) {
+function pointerUp() {
   if (!drag) return
   const moved = drag.moved
   drag = undefined
   if (moved) {
     const saved = position.value
     if (saved) localStorage.setItem(positionKey.value, JSON.stringify([saved.x, saved.y]))
+    if (customPet.value) playAction('default', true)
   } else {
     tap()
   }
 }
 function pointerCancel() {
   drag = undefined
+  if (customPet.value) playAction('default', true)
 }
 
+async function loadCustomList() {
+  customList.value = await invoke<CustomSummary[]>('custom_pets').catch(() => [])
+}
 onMounted(async () => {
+  void loadCustomList()
+  unlistenCustom = await listen<CustomSummary[]>('custom_pets', (e) => {
+    customList.value = e.payload
+  }).catch(() => undefined)
+  scheduleIdle()
   await nextTick()
   scale.value = await win.scaleFactor().catch(() => 1)
   let saved: number[] = []
@@ -185,12 +336,18 @@ onMounted(async () => {
   await win.show().catch(() => {})
   await invoke('pet_ready', { slot: slot.value }).catch(() => {})
 })
+onUnmounted(() => {
+  stopFrames()
+  clearTimeout(idleTimer)
+  clearTimeout(bounceTimer)
+  unlistenCustom?.()
+})
 </script>
 
 <template>
   <div
     class="pet-window"
-    :class="[role, { bouncing: bounce, dragging: !!drag, 'menu-open': menu }]"
+    :class="[artRole, { custom: !!customPet, bouncing: bounce, dragging: !!drag, 'menu-open': menu }]"
     @click="menu = false"
     @contextmenu.prevent="openMenu"
   >
@@ -212,7 +369,14 @@ onMounted(async () => {
       @mouseleave="hovered = false"
       @dblclick.stop="openPanel"
     >
-      <PetArt :role="role" />
+      <img
+        v-if="customPet && currentFrame"
+        class="custom-frame"
+        :src="currentFrame"
+        :alt="customPet.name"
+        draggable="false"
+      />
+      <PetArt v-else :role="artRole" />
     </div>
     <div v-if="menu" class="pet-menu" @click.stop>
       <button type="button" @click="openPanel">{{ t('打开 Quota 面板') }}</button>
@@ -222,15 +386,16 @@ onMounted(async () => {
       </button>
       <div class="sep"></div>
       <div class="caption">{{ t('切换形象') }}</div>
-      <div class="roles">
+      <div class="roles" :class="{ many: menuRoles.length > 3 }">
         <button
-          v-for="item in ROLES"
+          v-for="item in menuRoles"
           :key="item.key"
           type="button"
           :class="{ selected: item.key === role }"
+          :title="item.name"
           @click="switchRole(item.key)"
         >
-          {{ t(item.name) }}
+          {{ item.builtin ? t(item.name) : item.name }}
         </button>
       </div>
       <div class="sep"></div>
@@ -329,7 +494,7 @@ html.pet body {
 }
 .pet-stage {
   width: 170px;
-  height: 172px;
+  height: 184px;
   display: grid;
   place-items: center;
   cursor: grab;
@@ -344,6 +509,18 @@ html.pet body {
   width: 160px;
   height: 160px;
   transition: filter 0.2s ease;
+}
+.pet-stage .custom-frame {
+  width: 160px;
+  height: 180px;
+  object-fit: contain;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  user-select: none;
+  transition: filter 0.2s ease;
+}
+.pet-window.custom .pet-stage:hover .custom-frame {
+  filter: drop-shadow(0 10px 16px rgba(52, 120, 246, 0.45));
 }
 .pet-stage:hover :deep(.pet-art) {
   filter: drop-shadow(0 10px 16px rgba(52, 120, 246, 0.45));
@@ -391,6 +568,8 @@ html.pet body {
   border-radius: 7px;
   cursor: pointer;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pet-menu button:hover {
   background: rgba(96, 145, 255, 0.24);
@@ -413,11 +592,18 @@ html.pet body {
   display: flex;
   gap: 3px;
 }
+.pet-menu .roles.many {
+  flex-wrap: wrap;
+}
 .pet-menu .roles button {
   flex: 1;
+  min-width: 0;
   text-align: center;
   padding: 4px 2px;
   border: 1px solid rgba(148, 180, 255, 0.2);
+}
+.pet-menu .roles.many button {
+  flex: 0 0 calc(50% - 2px);
 }
 .pet-menu .roles button.selected {
   background: rgba(52, 120, 246, 0.45);

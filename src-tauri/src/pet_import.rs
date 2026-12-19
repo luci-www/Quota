@@ -492,7 +492,7 @@ pub fn write_role(theme: &Theme, stage: &Path, role: &str) -> Result<(usize, usi
 
 // ───────────────────────────── 素材解包与安装 ─────────────────────────────
 
-fn safe_extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
+pub(crate) fn safe_extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
     let file = fs::File::open(archive).map_err(|_| "无法打开桌宠素材压缩包")?;
     let mut zip = zip::ZipArchive::new(file).map_err(|_| "无效的桌宠素材压缩包（需要 zip）")?;
     if zip.len() > 20000 {
@@ -523,7 +523,7 @@ fn safe_extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn locate_theme(root: &Path) -> Option<PathBuf> {
+pub(crate) fn locate_theme(root: &Path) -> Option<PathBuf> {
     if root.join("pet_conf.json").is_file() && root.join("act_conf.json").is_file() {
         return Some(root.to_path_buf());
     }

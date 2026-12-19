@@ -27,8 +27,23 @@ const BUILTIN: [&str; 3] = ["bean", "cat", "whale"];
 pub(crate) fn builtin(role: &str) -> bool {
     BUILTIN.contains(&role)
 }
+/// 自定义 DyberPet 角色标识：`dyber:<id>`，由 pet_custom 导入到本地数据目录。
+pub(crate) fn valid_custom_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+pub(crate) fn custom_role(role: &str) -> bool {
+    role.strip_prefix("dyber:").is_some_and(valid_custom_id)
+}
+/// 原生 Tauri 透明窗口渲染的桌宠（内置 SVG + 已导入的 DyberPet 帧动画）。
+pub(crate) fn native_role(role: &str) -> bool {
+    builtin(role) || custom_role(role)
+}
 pub(crate) fn valid_role(role: &str) -> bool {
-    builtin(role) || ROLES.contains(&role)
+    native_role(role) || ROLES.contains(&role)
 }
 /// 需要接收配置/读数事件的主程序窗口（主面板、悬浮窗、详情卡与全部内置桌宠窗口）。
 pub(crate) fn targets(app: &AppHandle) -> Vec<String> {
@@ -43,13 +58,12 @@ pub(crate) fn targets(app: &AppHandle) -> Vec<String> {
     );
     labels
 }
-/// 旧版 WPF 角色统一迁移为内置角色，确保升级后桌宠立即可用。
-pub(crate) fn normalize_role(role: &str) -> &'static str {
-    match role {
-        "cat" => "cat",
-        "whale" => "whale",
-        _ => "bean",
+/// 旧版 WPF 角色统一迁移为内置角色，确保升级后桌宠立即可用；自定义 `dyber:<id>` 原样保留。
+pub(crate) fn normalize_role(role: &str) -> String {
+    if builtin(role) || custom_role(role) {
+        return role.to_owned();
     }
+    "bean".to_owned()
 }
 type Result<T> = std::result::Result<T, String>;
 fn folder(role: &str) -> &str {
@@ -677,7 +691,10 @@ pub async fn import_pet_host(
         replace(&dir, &stage, false)?;
         store.update(&app, |config| {
             let installed_roles = installed(&payload(&dir));
-            config.prefs.pets.retain(|r| installed_roles.contains(r));
+            config
+                .prefs
+                .pets
+                .retain(|r| installed_roles.contains(r) || custom_role(r));
             Ok(())
         })?;
         Ok(version)
@@ -723,7 +740,7 @@ pub fn start(app: AppHandle) {
                 .pets
                 .iter()
                 .enumerate()
-                .filter(|(_, role)| builtin(role))
+                .filter(|(_, role)| native_role(role))
                 .map(|(slot, _)| slot)
                 .collect();
             for slot in native.iter().copied().filter(|s| !desired.contains(s)) {
@@ -756,12 +773,12 @@ pub fn start(app: AppHandle) {
             // 兼容旧版 WPF 宿主角色（仅当用户仍保留 vpet/bailong/custom 配置且已安装扩展时启动）。
             let mut running = hosts.running.lock().unwrap();
             let valid = |(slot, role): &(usize, String)| {
-                config.prefs.pets.get(*slot) == Some(role) && !builtin(role)
+                config.prefs.pets.get(*slot) == Some(role) && !native_role(role)
             };
             running.retain(|key, _| valid(key));
             failed.retain(|k| valid(k));
             for (slot, role) in config.prefs.pets.iter().enumerate() {
-                if builtin(role) {
+                if native_role(role) {
                     continue;
                 }
                 let key = (slot, role.clone());
@@ -841,6 +858,11 @@ mod tests {
         assert!(!builtin("vpet"));
         assert!(valid_role("vpet"));
         assert!(!valid_role("unknown"));
+        assert!(custom_role("dyber:pet-abc123"));
+        assert!(valid_role("dyber:pet-abc123"));
+        assert!(!custom_role("dyber:../x"));
+        assert!(!valid_role("dyber:../x"));
+        assert_eq!(normalize_role("dyber:pet-abc123"), "dyber:pet-abc123");
         assert_eq!(normalize_role("vpet"), "bean");
         assert_eq!(normalize_role("bailong"), "bean");
         assert_eq!(normalize_role("custom"), "bean");

@@ -70,6 +70,37 @@ async function launch(page: Page, floating: boolean | 'pet' = false) {
       ] },
     ]
     Object.assign(prefs, JSON.parse(sessionStorage.getItem('saved-prefs') || '{}'))
+    const customFrame = (color: string, marker = '') =>
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="180" viewBox="0 0 160 180">${marker}<rect x="48" y="30" width="64" height="140" rx="24" fill="${color}"/><circle cx="66" cy="62" r="6" fill="#fff"/><circle cx="94" cy="62" r="6" fill="#fff"/></svg>`,
+      )}`
+    const customFrameA = customFrame('#1f2937', '<!--frame-a-->')
+    const customFrameB = customFrame('#4f7cff', '<!--frame-b-->')
+    const customPets = [
+      {
+        id: 'pet-gugu',
+        role: 'dyber:pet-gugu',
+        name: '咕咕嘎嘎',
+        author: '氧化钙你五月',
+        intro: '宅家企鹅形态',
+        preview: customFrameA,
+        frames: 3,
+      },
+    ]
+    const customPetDetail = {
+      id: 'pet-gugu',
+      name: '咕咕嘎嘎',
+      author: '氧化钙你五月',
+      intro: '宅家企鹅形态',
+      preview: customFrameA,
+      canvas_w: 160,
+      canvas_h: 180,
+      actions: {
+        default: { frames: [customFrameA, customFrameB], interval_ms: 60 },
+        patpat: { frames: [customFrameB], interval_ms: 80 },
+        drag: { frames: [customFrameA], interval_ms: 60 },
+      },
+    }
     const config = { prefs, accounts }
     const snapshots = Object.fromEntries(
       accounts.map((a, i) => [
@@ -393,6 +424,17 @@ async function launch(page: Page, floating: boolean | 'pet' = false) {
             case 'pet_ready':
               ;(window as any).petReady = args.slot
               return
+            case 'custom_pets':
+              return structuredClone(customPets)
+            case 'custom_pet':
+              return structuredClone(customPetDetail)
+            case 'import_custom_pet':
+              Object.assign(window, { importedPet: args.path })
+              return structuredClone(customPets[0])
+            case 'remove_custom_pet':
+              return
+            case 'plugin:dialog|open':
+              return 'D:/BaiduNetdiskDownload/咕咕嘎嘎'
             case 'plugin:window|scale_factor':
               return 1
             case 'plugin:window|show':
@@ -1303,6 +1345,16 @@ test('original settings navigation', async ({ page }, info) => {
       await expect(page.getByText('贴边自动隐藏', { exact: true })).toBeVisible()
       await page.getByRole('button', { name: '桌宠', exact: true }).click()
       await page.screenshot({ path: info.outputPath('pets.png') })
+      await expect(page.getByText('导入自己的桌宠', { exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: '导入文件夹' })).toBeVisible()
+      await expect(page.getByRole('button', { name: '导入 ZIP' })).toBeVisible()
+      await expect(page.locator('.custom-role')).toContainText('咕咕嘎嘎')
+      await expect(page.locator('.custom-role')).toContainText('作者：氧化钙你五月')
+      await page.locator('.custom-role button.outline').filter({ hasText: '设为默认' }).click()
+      await expect(page.locator('.custom-role .selected')).toContainText('默认')
+      await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('saved-prefs') || '{}').pets?.[0])).toBe('dyber:pet-gugu')
+      await page.getByRole('button', { name: '导入文件夹' }).click()
+      await expect.poll(() => page.evaluate(() => (window as any).importedPet)).toBe('D:/BaiduNetdiskDownload/咕咕嘎嘎')
       await page.getByTitle('新增实例').first().click()
       await expect(page.getByText('小豆', { exact: true })).toBeVisible()
       await expect(page.getByText('安装', { exact: true })).toHaveCount(0)
@@ -1502,6 +1554,36 @@ test('内置桌宠窗口显示角色、用量气泡与右键菜单', async ({ pa
   )
   await expect(pet).toHaveClass(/whale/)
   await page.screenshot({ path: info.outputPath('pet-whale.png'), omitBackground: true })
+  expect(issues).toEqual([])
+})
+test('自定义 DyberPet 桌宠窗口播放帧动画并在菜单中可切换', async ({ page }, info) => {
+  await page.setViewportSize({ width: 250, height: 300 })
+  const issues = await launch(page, 'pet')
+  const pet = page.locator('.pet-window')
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent('fixture-prefs', { detail: { pets: ['dyber:pet-gugu'] } })),
+  )
+  await expect(pet).toHaveClass(/custom/)
+  const frame = pet.locator('img.custom-frame')
+  await expect(frame).toBeVisible()
+  await expect(frame).toHaveAttribute('src', /^data:image\/svg\+xml/)
+  await expect(frame).toHaveAttribute('alt', '咕咕嘎嘎')
+  await expect(pet.locator('.bubble')).toContainText('Codex')
+  await page.screenshot({ path: info.outputPath('pet-gugu.png'), omitBackground: true })
+  // 单击触发互动动作并保持跳动反馈
+  await pet.locator('.pet-stage').click({ position: { x: 85, y: 110 } })
+  await expect(pet).toHaveClass(/bouncing/)
+  // 右键菜单列出内置与自定义形象，切回内置再切回自定义都能生效
+  await pet.click({ button: 'right', position: { x: 200, y: 250 } })
+  await expect(pet.locator('.pet-menu')).toBeVisible()
+  await expect(pet.locator('.roles button').filter({ hasText: '咕咕嘎嘎' })).toBeVisible()
+  await pet.locator('.roles button').filter({ hasText: '小橘猫' }).click()
+  await expect(pet).toHaveClass(/cat/)
+  await expect(pet.locator('img.custom-frame')).toHaveCount(0)
+  await pet.click({ button: 'right', position: { x: 200, y: 250 } })
+  await pet.locator('.roles button').filter({ hasText: '咕咕嘎嘎' }).click()
+  await expect(pet).toHaveClass(/custom/)
+  await expect(pet.locator('img.custom-frame')).toBeVisible()
   expect(issues).toEqual([])
 })
 test('主面板背景粒子与全部本机 CLI 来源清单可见', async ({ page }, info) => {

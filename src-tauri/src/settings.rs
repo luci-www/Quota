@@ -702,7 +702,7 @@ impl Store {
         }
         // v0.0.5：桌宠改为内置原生窗口，旧版 WPF 角色统一映射到内置角色，升级后直接可用。
         for role in &mut config.prefs.pets {
-            *role = crate::pet::normalize_role(role).to_owned();
+            *role = crate::pet::normalize_role(role);
         }
         let store = Arc::new(Self {
             dir,
@@ -712,6 +712,21 @@ impl Store {
             store.save(&store.snapshot())?
         }
         Ok(store)
+    }
+    /// CLI 导入桌宠后把角色加入启用列表（不去重覆盖，不启动界面）。
+    pub(crate) fn enable_pet_role(&self, role: &str) -> Result<(), String> {
+        if !crate::pet::valid_role(role) {
+            return Err("无效的桌宠角色".into());
+        }
+        let mut state = self.config.lock().map_err(|_| "设置不可用")?;
+        let mut next = state.clone();
+        next.ensure_active();
+        if !next.prefs.pets.iter().any(|r| r == role) {
+            next.prefs.pets.push(role.to_owned());
+        }
+        self.save(&next)?;
+        *state = next;
+        Ok(())
     }
     fn save(&self, value: &Config) -> Result<(), String> {
         let path = self.dir.join(CONFIG_FILE);
