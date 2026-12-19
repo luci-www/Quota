@@ -54,9 +54,9 @@ design-qa.md
 *_Codex提示词.md
 /assets/TokenMeter-icon-*.png
 
-# 测试、示例和过程资料留在本机，构建和发布只依赖仓库中的文件。
+# 测试和示例留在本机，构建和发布只依赖仓库中的文件。
+# docs/ 存放 Quota 自己的契约与设计文档，随源码入库（从 TokenMeter 忽略规则中放开）。
 /tests/
-/docs/
 /examples/
 /pytest.ini
 /requirements-dev.txt

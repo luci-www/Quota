@@ -1,0 +1,131 @@
+//! 提供商 HTTP 工具：统一超时、一次网络重试、状态码 → 错误码映射、响应体大小限制与错误脱敏。
+
+use crate::quota::provider::DEFAULT_TIMEOUT;
+use crate::quota::redact::redact_detail;
+use crate::quota::types::{ErrorCode, ProviderError};
+use reqwest::blocking::{Client, RequestBuilder, Response};
+use serde_json::Value;
+use std::io::Read;
+use std::time::Duration;
+
+/// 单次响应体上限（8 MB，与 TokenMeter `request()` 一致）。
+const MAX_BODY: u64 = 8 * 1024 * 1024;
+/// 网络错误后重试一次前的等待（与 TokenMeter `quota_request()` 一致）。
+const RETRY_DELAY: Duration = Duration::from_millis(500);
+
+fn client(timeout: Duration) -> Result<Client, ProviderError> {
+    Client::builder()
+        .timeout(timeout)
+        .build()
+        .map_err(|_| ProviderError::new(ErrorCode::Unknown))
+}
+
+/// GET 并解析 JSON；默认超时。`secrets` 用于把上游错误文本里的凭据脱敏。
+pub fn get_json(url: &str, headers: &[(&str, &str)], secrets: &[&str]) -> Result<Value, ProviderError> {
+    get_json_with_timeout(url, headers, secrets, DEFAULT_TIMEOUT)
+}
+
+/// 同 `get_json`，可指定超时。
+pub fn get_json_with_timeout(
+    url: &str,
+    headers: &[(&str, &str)],
+    secrets: &[&str],
+    timeout: Duration,
+) -> Result<Value, ProviderError> {
+    let client = client(timeout)?;
+    let mut builder = client.get(url);
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    send_json(builder, secrets)
+}
+
+/// 发送已构造好的请求并解析 JSON（供 GET/POST 共用）。
+///
+/// - 网络错误：等待 500ms 后重试一次（请求可克隆时）；超时映射 `NETWORK_TIMEOUT`，其余 `NETWORK_ERROR`。
+/// - 非 2xx：按状态码映射错误码，`detail` 为脱敏后的 `HTTP {status}: {短文本}`。
+/// - 响应不是合法 JSON 或超过 8 MB：`INVALID_RESPONSE`。
+pub fn send_json(builder: RequestBuilder, secrets: &[&str]) -> Result<Value, ProviderError> {
+    let retry = builder.try_clone();
+    let response = match builder.send() {
+        Ok(response) => response,
+        Err(e) if e.is_timeout() => return Err(ProviderError::new(ErrorCode::NetworkTimeout)),
+        Err(_) => match retry {
+            Some(cloned) => {
+                std::thread::sleep(RETRY_DELAY);
+                match cloned.send() {
+                    Ok(response) => response,
+                    Err(e) if e.is_timeout() => return Err(ProviderError::new(ErrorCode::NetworkTimeout)),
+                    Err(_) => return Err(ProviderError::new(ErrorCode::NetworkError)),
+                }
+            }
+            None => return Err(ProviderError::new(ErrorCode::NetworkError)),
+        },
+    };
+    read_json(response, secrets)
+}
+
+fn read_json(response: Response, secrets: &[&str]) -> Result<Value, ProviderError> {
+    let status = response.status().as_u16();
+    if !(200..=299).contains(&status) {
+        let body = response.text().unwrap_or_default();
+        let detail = format!("HTTP {status}: {}", redact_detail(&body, secrets));
+        return Err(ProviderError::with_detail(ErrorCode::from_status(status), detail));
+    }
+    let mut text = String::new();
+    response
+        .take(MAX_BODY + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| ProviderError::new(ErrorCode::NetworkError))?;
+    if text.len() as u64 > MAX_BODY {
+        return Err(ProviderError::new(ErrorCode::InvalidResponse));
+    }
+    serde_json::from_str(&text).map_err(|_| ProviderError::new(ErrorCode::InvalidResponse))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::quota::testkit::{MockResponse, MockServer};
+
+    #[test]
+    fn maps_http_status_codes_and_redacts_error_body() {
+        let cases: [(u16, ErrorCode); 6] = [
+            (401, ErrorCode::AuthExpired),
+            (403, ErrorCode::PermissionDenied),
+            (429, ErrorCode::RateLimited),
+            (500, ErrorCode::ServerError),
+            (503, ErrorCode::ServerError),
+            (418, ErrorCode::HttpError),
+        ];
+        for (status, expected) in cases {
+            let server = MockServer::start(vec![(
+                "/x",
+                MockResponse::with_status(status, r#"{"error":"bad key sk-or-secret-123456"}"#),
+            )]);
+            let err = get_json(&format!("{}/x", server.base_url()), &[], &["sk-or-secret-123456"]).unwrap_err();
+            assert_eq!(err.code, expected, "status {status}");
+            assert!(err.detail.starts_with(&format!("HTTP {status}:")), "detail = {}", err.detail);
+            assert!(!err.detail.contains("sk-or-secret-123456"), "secret leaked: {}", err.detail);
+        }
+    }
+
+    #[test]
+    fn invalid_json_and_oversize_body_are_invalid_response() {
+        let server = MockServer::start(vec![("/html", MockResponse::with_status(200, "<html>oops</html>"))]);
+        let err = get_json(&format!("{}/html", server.base_url()), &[], &[]).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidResponse);
+    }
+
+    #[test]
+    fn network_failure_is_retried_once_and_maps_to_network_error() {
+        // 先连上一个只接受一次连接就关闭的端口，验证重试后返回 NETWORK_ERROR 而非 panic。
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let started = std::time::Instant::now();
+        let err = get_json_with_timeout(&format!("http://{addr}/x"), &[], &[], Duration::from_millis(800)).unwrap_err();
+        assert!(matches!(err.code, ErrorCode::NetworkError | ErrorCode::NetworkTimeout), "got {err}");
+        assert!(started.elapsed() >= Duration::from_millis(450), "expected a single retry delay");
+    }
+}

@@ -11,6 +11,7 @@ mod login;
 mod notices;
 mod providers;
 mod proxy;
+mod quota;
 mod settings;
 mod storage;
 mod surface;
