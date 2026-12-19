@@ -56,8 +56,8 @@ fn show_panel(app: AppHandle, page: Option<String>) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
-        // 必须在 show/unminimize 之后挂载：tao 显示窗口时会按缓存样式重刷
-        // 窗口标志，提前挂载会被清掉 WS_CHILD 并脱离桌面层。
+        // 必须在 show/unminimize 之后设置桌面所有者：tao 显示窗口时会按缓存样式
+        // 重刷窗口标志，放在后面可确保 owner 与工具窗口样式生效且不再触发样式回滚。
         desktop::attach(&window);
         let _ = window.emit_to("main", "panel-shown", ());
         if let Some(page) = page {
