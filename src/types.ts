@@ -25,6 +25,7 @@ export interface Preferences {
   edge_hide: boolean
   counterclockwise: boolean
   auto_collapse: boolean
+  panel_locked: boolean
   autostart: boolean
   interval: number
   multi: boolean

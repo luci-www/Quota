@@ -184,6 +184,8 @@ pub struct Prefs {
     pub edge_hide: bool,
     pub counterclockwise: bool,
     pub auto_collapse: bool,
+    /// 桌面面板锁定位置：锁定后标题栏/状态栏拖动不再移动面板。
+    pub panel_locked: bool,
     pub autostart: bool,
     pub interval: u64,
     pub multi: bool,
@@ -243,6 +245,7 @@ impl Default for Prefs {
             edge_hide: true,
             counterclockwise: false,
             auto_collapse: true,
+            panel_locked: false,
             autostart: false,
             interval: 60,
             multi: true,
@@ -678,10 +681,12 @@ impl Store {
         } else {
             legacy(&dir)
         };
-        // 旧的胶囊样式已移除，加载后映射到悬浮球，避免下次保存其他设置时校验失败。
-        if config.prefs.floating == "pill" {
-            config.prefs.floating = "ball".into();
+        // 旧的胶囊样式已移除，加载后统一进入仅面板模式。
+        if config.prefs.floating != "hidden" {
+            config.prefs.floating = "hidden".into();
         }
+        // 悬浮球与桌宠方案已废弃：清空历史启用列表，桌宠资源文件保留但不再启动。
+        config.prefs.pets.clear();
         // M3：补齐新增的本机 CLI 日志目录（只补缺失 key，不覆盖用户已改路径）。
         // 旧版把 `zcode` 指向 `~/.zcode`（CLI 库）时迁移为 zcode-cli=原路径、zcode=桌面端 `~/.zcode/v2`。
         let home_zcode = dirs::home_dir().unwrap_or_default().join(".zcode");
@@ -700,10 +705,6 @@ impl Store {
             config.prefs.cc_switch = true;
             config.prefs.phase3_multi_enabled = true;
         }
-        // v0.0.5：桌宠改为内置原生窗口，旧版 WPF 角色统一映射到内置角色，升级后直接可用。
-        for role in &mut config.prefs.pets {
-            *role = crate::pet::normalize_role(role);
-        }
         let store = Arc::new(Self {
             dir,
             config: Mutex::new(config),
@@ -712,21 +713,6 @@ impl Store {
             store.save(&store.snapshot())?
         }
         Ok(store)
-    }
-    /// CLI 导入桌宠后把角色加入启用列表（不去重覆盖，不启动界面）。
-    pub(crate) fn enable_pet_role(&self, role: &str) -> Result<(), String> {
-        if !crate::pet::valid_role(role) {
-            return Err("无效的桌宠角色".into());
-        }
-        let mut state = self.config.lock().map_err(|_| "设置不可用")?;
-        let mut next = state.clone();
-        next.ensure_active();
-        if !next.prefs.pets.iter().any(|r| r == role) {
-            next.prefs.pets.push(role.to_owned());
-        }
-        self.save(&next)?;
-        *state = next;
-        Ok(())
     }
     fn save(&self, value: &Config) -> Result<(), String> {
         let path = self.dir.join(CONFIG_FILE);
@@ -761,9 +747,7 @@ impl Store {
             return Err(error);
         }
         *state = next;
-        for label in crate::pet::targets(app) {
-            let _ = app.emit_to(&label, "configuration", &*state);
-        }
+        let _ = app.emit_to("main", "configuration", &*state);
         Ok(())
     }
 }
@@ -831,10 +815,6 @@ pub fn save_preferences(app: AppHandle, store: State<Shared>, patch: Value) -> R
             }
         }
         if !p.pricing.valid()
-            || p.pets.len() > 36
-            || p.pets
-                .iter()
-                .any(|r| !crate::pet::valid_role(r))
             || !(5..=86400).contains(&p.interval)
             || !(72..=124).contains(&p.size)
             || !(1..=50).contains(&p.threshold)

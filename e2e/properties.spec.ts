@@ -41,32 +41,3 @@ test('分时粒度和输入顺序不改变用量或单模型加权均速', () =>
   }
 })
 
-test('细环在负坐标屏幕、不同缩放和宽度下吸附后位置稳定，左右轮廓镜像', () => {
-  for (const w of [40, 41, 58, 88, 120]) {
-    const right = railOutline(w, 200, 'right')
-    expect(railOutline(w, 200, 'left')).toEqual(right.map(([x, y]) => [1 - x, y]))
-    for (const scale of [1, 1.25, 1.5, 1.75, 2]) {
-      for (const left of [-1920, 0, 1920]) {
-        const area = { position: { x: left, y: -120 }, size: { width: 1920, height: 1080 } }
-        const pixels = Math.round(w * scale)
-        for (const x of [
-          left - 30,
-          left + 20 * scale,
-          left + 20 * scale + 1,
-          left + 600,
-          left + 1920 - pixels - 20 * scale,
-          left + 1930,
-        ]) {
-          for (const content of [70, 300, 3000]) {
-            const r = railPlacement(area, scale, { x, y: 920 }, pixels, w, content)
-            const end = left + 1920 - r.width
-            if (r.x < left || r.x > end || r.y < -120 || r.y + r.height > 960)
-              throw Error(JSON.stringify(r))
-            expect(railPlacement(area, scale, r, r.width, w, content)).toEqual(r)
-            expect(r.edge).toBe(x <= left + 20 * scale ? 'left' : x >= end - 20 * scale ? 'right' : '')
-          }
-        }
-      }
-    }
-  }
-})

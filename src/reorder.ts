@@ -2,10 +2,10 @@ import { getCurrentWindow, PhysicalPosition } from '@tauri-apps/api/window'
 import { reorderEntries } from './state'
 import type { Account } from './types'
 
-// 标题行几乎被控件占满。空白、图标和按钮都能起拖，只有平台标签的横向手势才用于排序。
-export function startPanelDrag(event: PointerEvent) {
+// 标题行几乎被控件占满。空白、平台标签、图标和按钮都能起拖；锁定位置后不起作用。
+export function startPanelDrag(event: PointerEvent, locked = false) {
+  if (locked) return
   const hit = event.target as HTMLElement
-  if (hit.closest('.chip')) return
   if (
     hit !== event.currentTarget &&
     !hit.closest('.titlebar') &&
@@ -110,6 +110,21 @@ export function startReorder(
       cancelAnimationFrame(frame)
       position()
     }
+    // 拖动桌面面板结束后记住屏幕位置，下次启动仍停在同一处。
+    if (moving && horizontal && !item)
+      window.setTimeout(
+        () =>
+          void win
+            .outerPosition()
+            .then((pos) =>
+              localStorage.setItem(
+                'quota.window.panel',
+                JSON.stringify([Math.round(pos.x), Math.round(pos.y)]),
+              ),
+            )
+            .catch(() => undefined),
+        120,
+      )
     row?.classList.remove('sorting')
     target?.removeAttribute('data-drop')
     if (sorting && e?.type === 'pointerup') {

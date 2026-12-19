@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch, watchEffect } from 'vue'
-import { getCurrentWindow, currentMonitor, PhysicalSize, PhysicalPosition } from '@tauri-apps/api/window'
+import { getCurrentWindow, currentMonitor, availableMonitors, PhysicalSize, PhysicalPosition } from '@tauri-apps/api/window'
 import codexMark from '../assets/providers/codex.svg'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -8,15 +8,15 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   Ellipsis,
   Pin,
   Plus,
   RotateCw,
   Settings as Gear,
+  X,
 } from '@lucide/vue'
 import { t } from './i18n'
-import { startPanelDrag, startReorder } from './reorder'
+import { startPanelDrag } from './reorder'
 import {
   accounts,
   active,
@@ -53,7 +53,6 @@ const pages: Record<string, string> = {
   appearance: '外观',
   connections: '账户连接',
   multi: '应用与启动',
-  desktop: '悬浮与桌宠',
   system: '系统与数据',
   collection: '采集与提醒',
 }
@@ -68,6 +67,51 @@ function fitBilling(content: number) {
   // 标题、底栏与间距取实际占用高度，工作区不够时仍可滚动浏览。
   if (main && content > 0) billingHeight.value = content + innerHeight - main.clientHeight
 }
+const PANEL_POSITION_KEY = 'quota.window.panel'
+async function savePanelPosition(x?: number, y?: number) {
+  try {
+    if (x == null || y == null) {
+      const pos = await win.outerPosition()
+      x = pos.x
+      y = pos.y
+    }
+    localStorage.setItem(PANEL_POSITION_KEY, JSON.stringify([Math.round(x), Math.round(y)]))
+  } catch {
+    // 坐标保存失败不影响面板继续使用。
+  }
+}
+async function restorePanelPosition() {
+  let saved: number[] = []
+  try {
+    const raw = JSON.parse(localStorage.getItem(PANEL_POSITION_KEY) || '[]')
+    if (Array.isArray(raw) && raw.length === 2 && raw.every(Number.isFinite)) saved = raw
+  } catch {
+    // 坐标损坏时回退默认桌面位置。
+  }
+  const [screens, size] = await Promise.all([availableMonitors(), win.outerSize()])
+  const target = screens.find(
+    ({ workArea: { position: p, size: s } }) =>
+      saved[0] >= p.x && saved[0] < p.x + s.width && saved[1] >= p.y && saved[1] < p.y + s.height,
+  )
+  const monitor = target || (await currentMonitor()) || screens[0]
+  if (!monitor) return
+  const { position, size: area } = monitor.workArea
+  const w = size.width
+  const h = size.height
+  let x: number
+  let y: number
+  if (target) {
+    ;[x, y] = saved
+  } else {
+    // 默认停在桌面右侧靠上位置，像桌面格子一样避开桌面图标与底部任务栏。
+    x = position.x + area.width - w - Math.round(36 * monitor.scaleFactor)
+    y = position.y + Math.round(48 * monitor.scaleFactor)
+  }
+  x = Math.max(position.x, Math.min(x, position.x + area.width - w))
+  y = Math.max(position.y, Math.min(y, position.y + area.height - h))
+  await win.setPosition(new PhysicalPosition(Math.round(x), Math.round(y)))
+  void savePanelPosition(Math.round(x), Math.round(y))
+}
 let sizing = 0
 async function fitPanel() {
   const run = ++sizing
@@ -81,7 +125,10 @@ async function fitPanel() {
   if (height !== size.height) {
     await win.setSize(new PhysicalSize(size.width, height))
     const y = Math.max(p.y, Math.min(pos.y, p.y + area.height - height))
-    if (y !== pos.y) await win.setPosition(new PhysicalPosition(pos.x, y))
+    if (y !== pos.y) {
+      await win.setPosition(new PhysicalPosition(pos.x, y))
+      void savePanelPosition(pos.x, y)
+    }
     await applySurface()
   }
 }
@@ -190,12 +237,11 @@ function back() {
   if (page.value === 'settings') page.value = origin.value
   else if (inSettings.value) page.value = 'settings'
   else if (analytics.value) page.value = 'overview'
-  else collapse()
 }
-function collapse() {
+function quit() {
   menu.value = false
   picker.value?.close()
-  void invoke('collapse_panel')
+  void invoke('close_program')
 }
 function update() {
   if (analytics.value) window.dispatchEvent(new Event('scan'))
@@ -279,17 +325,8 @@ onMounted(async () => {
     else void choose(target)
   })
   await listen('refresh', update)
-  await win.onFocusChanged(({ payload: focus }) => {
-    if (
-      !focus &&
-      prefs.value.auto_collapse &&
-      page.value === 'overview' &&
-      !picker.value?.visible &&
-      !document.querySelector('dialog[open]')
-    )
-      collapse()
-  })
   if (await rendered('.frame .titlebar')) return
+  await restorePanelPosition()
   watch(panelHeight, fitPanel, { immediate: true, flush: 'post' })
   // 系统会在重新显示窗口、切换缩放比例时重建合成表面。
   const refreshSurface = () => {
@@ -299,22 +336,22 @@ onMounted(async () => {
   await listen('panel-shown', refreshSurface)
   await win.onScaleChanged(refreshSurface)
   watch(() => prefs.value.glass, refreshSurface, { immediate: true })
-  await listen<string>('pet_error', (e) => notify(e.payload))
   watchEffect(() => {
     const titles = ['打开 Quota', '显示/隐藏', '刷新', '设置', '退出'].map(t)
     void invoke('localize_tray', { titles }).catch(notify)
   })
   if (prefs.value.updates) void checkUpdates(true)
-  if (!accounts.value.length || prefs.value.floating === 'hidden') await invoke('show_panel')
+  await invoke('show_panel')
 })
 </script>
 <template>
   <div
     class="frame"
+    :class="{ locked: prefs.panel_locked }"
     @pointerdown="
       (event) => {
         menu = false
-        startPanelDrag(event)
+        startPanelDrag(event, prefs.panel_locked)
       }
     "
   >
@@ -346,7 +383,6 @@ onMounted(async () => {
               }"
               :title="a.name || providers[a.provider]"
               :data-entry="a.id"
-              @pointerdown="startReorder($event, a, shortcuts, true)"
               @keydown.alt.left.prevent="shift(a, -1)"
               @keydown.alt.right.prevent="shift(a, 1)"
               @focus="checkEdges"
@@ -388,15 +424,23 @@ onMounted(async () => {
         <small v-if="inSettings" class="clip">{{ t(saved ? '已自动保存' : '自动保存') }}</small>
       </template>
       <button
-        class="round"
-        :class="{ checked: !prefs.auto_collapse }"
-        :title="t(prefs.auto_collapse ? '固定面板' : '取消固定')"
-        :aria-pressed="!prefs.auto_collapse"
-        @click="save({ auto_collapse: !prefs.auto_collapse })"
+        class="round pin"
+        :class="{ checked: prefs.panel_locked }"
+        :title="t(prefs.panel_locked ? '位置已锁定，点击解锁' : '锁定位置')"
+        :aria-label="t(prefs.panel_locked ? '位置已锁定，点击解锁' : '锁定位置')"
+        :aria-pressed="prefs.panel_locked"
+        @click="save({ panel_locked: !prefs.panel_locked })"
       >
-        <Pin :style="{ transform: prefs.auto_collapse ? 'rotate(45deg)' : 'none' }" />
+        <Pin :style="{ transform: prefs.panel_locked ? 'none' : 'rotate(45deg)' }" />
       </button>
-      <button class="round" :title="t('收起')" @click="collapse"><ChevronUp /></button>
+      <button
+        class="round close"
+        :title="t('关闭程序')"
+        :aria-label="t('关闭程序')"
+        @click="quit"
+      >
+        <X />
+      </button>
     </header>
     <main>
       <template v-if="page === 'overview'">

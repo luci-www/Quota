@@ -3,7 +3,6 @@ import { t } from '../i18n'
 import Extensions from './Extensions.vue'
 import iconsLicense from '../../assets/providers/LICENSE.lobe-icons?raw'
 import iconsNotes from '../../assets/providers/README.md?raw'
-import petNotes from '../../pet_host/THIRD_PARTY_NOTICES.md?raw'
 import appLicense from '../../LICENSE?raw'
 import { onMounted, ref, computed } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
@@ -32,13 +31,6 @@ import type { Preferences, Account } from '../types'
 
 const emit = defineEmits<{ edit: [account?: Account, provider?: string, add?: boolean] }>()
 type Flag = { [K in keyof Preferences]-?: Preferences[K] extends boolean ? K : never }[keyof Preferences]
-const behavior: [Flag, string, string][] = [
-  ['edge_hide', '贴边自动隐藏', '靠近屏幕边缘时隐藏悬浮球'],
-  ['counterclockwise', '周额度环逆时针', '开启后逆时针显示周额度，关闭时顺时针显示'],
-]
-const floatingControls = computed(() =>
-  prefs.value.floating === 'light_ring' ? behavior.filter(([key]) => key !== 'edge_hide') : behavior,
-)
 // Webhook 提醒（Quota M2-05）：开关 / 地址 / 阈值 / Content-Type / 自定义 JSON 模板 / 发送测试。
 const webhook = ref({
   enabled: prefs.value.webhook_enabled ?? false,
@@ -96,11 +88,6 @@ const alerts: [Flag, string, string][] = [
     '显示额度消耗预测',
     'Codex 按近 1 小时本机用量估算剩余 Token，需至少 10 分钟连续样本，额度下降至少 2 个百分点。',
   ],
-]
-const styles: [Preferences['floating'], string][] = [
-  ['ball', '悬浮球'],
-  ['light_ring', '细环'],
-  ['hidden', '仅托盘'],
 ]
 const themes: [Preferences['theme'], string][] = [
   ['system', '跟随系统'],
@@ -174,11 +161,6 @@ async function addDates(preset = false) {
     notify(e)
   }
 }
-function changeRingColor(event: Event) {
-  const field = event.target as HTMLInputElement
-  if (/^#[0-9a-f]{6}$/i.test(field.value)) void save({ ring_color: field.value.toUpperCase() })
-  else field.value = prefs.value.ring_color
-}
 function pricing(change: Partial<Preferences['pricing']>) {
   save({ pricing: { ...prefs.value.pricing, ...change } })
 }
@@ -206,7 +188,6 @@ function update(key: keyof Preferences, event: Event) {
 }
 const tab = ref(0)
 const menu: Record<string, string[]> = {
-  desktop: ['悬浮与桌宠', '桌宠'],
   multi: ['应用与启动', '账户档案'],
   collection: ['采集与统计', '提醒规则'],
   system: ['数据存储', '更新与关于'],
@@ -240,15 +221,6 @@ const routes = computed(() => {
                   ? '微透'
                   : '实色',
             ),
-        },
-        {
-          id: 'desktop',
-          label: '悬浮与桌宠',
-          icon: Monitor,
-          color: '#82c6ff',
-          summary:
-            t(styles.find(([key]) => key === p.floating)?.[1] || '悬浮球') +
-            (p.pets.length ? ' · ' + t('桌宠已开') : ''),
         },
       ],
     },
@@ -552,77 +524,6 @@ async function remove(a: Account) {
       </div>
       <!-- 让内容在独立视口里滚动，玻璃标签栏下不会再透出上一行文字。 -->
       <div class="settings-content" :key="page + tab">
-        <template v-if="page === 'desktop' && tab === 0">
-          <section class="card">
-            <label
-              >{{ t('悬浮样式')
-              }}<select
-                :value="prefs.floating"
-                @change="
-                  save({
-                    floating: ($event.target as HTMLSelectElement).value as Preferences['floating'],
-                  })
-                "
-              >
-                <option v-for="[value, text] in styles" :value="value" :key="value">
-                  {{ t(text) }}
-                </option>
-              </select></label
-            >
-            <p>
-              {{
-                t(
-                  prefs.floating === 'ball'
-                    ? '悬停在悬浮球上时，滚动鼠标滚轮即可调整大小。'
-                    : prefs.floating === 'light_ring'
-                      ? '按住 Ctrl 滚动滚轮调整细环宽度。'
-                      : '从系统托盘打开面板。',
-                )
-              }}
-            </p>
-          </section>
-          <section v-if="prefs.floating === 'light_ring'" class="card">
-            <p>{{ t('在平台列表中用开关控制顶部和细环的显示。全部关闭后，可从托盘打开面板。') }}</p>
-            <p>{{ t('外环和数字显示主额度剩余量，内环显示同组周额度。') }}</p>
-            <label
-              >{{ t('圆环颜色跟随主题')
-              }}<input
-                class="switch"
-                type="checkbox"
-                :checked="prefs.ring_follow_theme !== false"
-                @change="save({ ring_follow_theme: prefs.ring_follow_theme === false })"
-            /></label>
-            <div v-if="prefs.ring_follow_theme === false" class="row">
-              <label
-                >{{ t('圆环自定义颜色')
-                }}<input
-                  type="text"
-                  style="width: 110px"
-                  maxlength="7"
-                  :value="prefs.ring_color"
-                  @change="changeRingColor"
-              /></label>
-              <input
-                type="color"
-                :aria-label="t('选择颜色')"
-                :value="prefs.ring_color"
-                @change="changeRingColor"
-              />
-            </div>
-          </section>
-          <section v-for="[key, label, help] in floatingControls" :key="key" class="card">
-            <label class="entry"
-              ><span
-                ><h2>{{ t(label) }}</h2>
-                <small>{{ t(help) }}</small></span
-              ><input
-                class="switch"
-                type="checkbox"
-                :checked="prefs[key]"
-                @change="save({ [key]: !prefs[key] })"
-            /></label>
-          </section>
-        </template>
         <template v-if="page === 'collection' && tab === 0">
           <section class="card">
             <label
@@ -894,14 +795,12 @@ async function remove(a: Account) {
             </div>
           </section>
         </template>
-        <template v-if="(page === 'system' || page === 'desktop') && tab === 1">
-          <Extensions :pets="page === 'desktop'" />
-          <template v-if="page === 'system'">
-            <details class="card">
-              <summary>{{ t('来源与许可') }}</summary>
-              <pre>{{ [appLicense, iconsNotes, iconsLicense, petNotes].join('\n') }}</pre>
-            </details>
-          </template>
+        <template v-if="page === 'system' && tab === 1">
+          <Extensions />
+          <details class="card">
+            <summary>{{ t('来源与许可') }}</summary>
+            <pre>{{ [appLicense, iconsNotes, iconsLicense].join('\n') }}</pre>
+          </details>
         </template>
       </div>
     </template>

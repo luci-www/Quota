@@ -399,6 +399,19 @@ body,
 .titlebar {
   flex: 0 0 30px;
   gap: 6px;
+  cursor: grab;
+}
+.frame.locked .titlebar,
+.frame.locked .statusbar {
+  cursor: default;
+}
+.titlebar button,
+.statusbar button {
+  cursor: pointer;
+}
+.titlebar .round.pin.checked {
+  background: var(--tint);
+  color: var(--link);
 }
 .titlebar .back {
   height: 28px;
@@ -429,6 +442,15 @@ body,
 .settings-page [type='range']::-webkit-slider-thumb {
   width: 11px;
   height: 11px;
+}
+.titlebar .round.close:hover,
+.titlebar .round.close:focus-visible {
+  color: #fecaca;
+  background: #cb4148;
+}
+.titlebar .round.close svg {
+  width: 15px;
+  stroke-width: 2.2;
 }
 .titlebar .back svg {
   width: 14px;

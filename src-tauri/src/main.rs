@@ -1,9 +1,6 @@
 // 始终使用 Windows 子系统（仅测试构建保留控制台），避免 debug 构建弹出命令行窗口。
 #![cfg_attr(not(test), windows_subsystem = "windows")]
-mod pet;
-mod pet_custom;
-mod pet_import;
-use pet::{change_pet, import_pet_host, pet_ready, pet_state, SharedHosts};
+mod desktop;
 mod updates;
 use updates::{cancel_download, check_update, install_update};
 mod monitor;
@@ -35,161 +32,25 @@ use windows_sys::Win32::{
     System::Threading::CreateMutexW,
 };
 
-fn aligned(
-    origin: i32,
-    from: i32,
-    to: i32,
-    far: bool,
-    begin: i32,
-    length: i32,
-    margin: i32,
-) -> i32 {
-    let position = if far { origin + from - to } else { origin };
-    position.clamp(
-        begin + margin,
-        (begin + length - margin - to).max(begin + margin),
-    )
-}
-
-// 只有展开时由悬浮窗定位主面板。收起时保留悬浮窗的原生坐标，避免把拖动和高度变化写回停靠点。
-fn place_panel(main: &tauri::WebviewWindow, compact: &tauri::WebviewWindow) {
-    if !compact.is_visible().unwrap_or(false) {
-        return;
-    }
-    let (Ok(origin), Ok(size), Ok(target), Ok(Some(monitor))) = (
-        compact.outer_position(),
-        compact.outer_size(),
-        main.outer_size(),
-        compact.current_monitor(),
-    ) else {
-        return;
-    };
-    let area = monitor.work_area();
-    let margin = (8. * monitor.scale_factor()).round() as i32;
-    let right = origin.x + size.width as i32 / 2 > area.position.x + area.size.width as i32 / 2;
-    let bottom =
-        origin.y + target.height as i32 + margin > area.position.y + area.size.height as i32;
-    let x = aligned(
-        origin.x,
-        size.width as i32,
-        target.width as i32,
-        right,
-        area.position.x,
-        area.size.width as i32,
-        margin,
-    );
-    let y = aligned(
-        origin.y,
-        size.height as i32,
-        target.height as i32,
-        bottom,
-        area.position.y,
-        area.size.height as i32,
-        margin,
-    );
-    let _ = main.set_position(tauri::PhysicalPosition::new(x, y));
-}
-
-#[cfg(test)]
-mod panel_tests {
-    use super::*;
-    #[test]
-    #[ignore = "需要 Windows 桌面和 WebView2，使用临时空白窗口验证真实坐标"]
-    fn dragging_main_preserves_floating_position() {
-        use tauri::{PhysicalPosition, PhysicalSize};
-        let profile = tempfile::tempdir().unwrap();
-        let mut context = tauri::generate_context!();
-        for w in &mut context.config_mut().app.windows {
-            // 使用空白页和独立目录，避免读取用户配置或触发采集。
-            w.url = tauri::WebviewUrl::External("about:blank".parse().unwrap());
-            w.focus = false;
-            w.focusable = false;
-            w.always_on_top = false;
-            w.data_directory = Some(profile.path().to_owned());
-        }
-        let mut app = tauri::Builder::default()
-            .any_thread()
-            .build(context)
-            .unwrap();
-        // 只处理一次初始化事件，窗口操作和断言在测试线程上完成，不启动常驻事件循环。
-        #[allow(deprecated)]
-        app.run_iteration(|_, _| {});
-        let main = app.get_webview_window("main").unwrap();
-        let compact = app.get_webview_window("floating").unwrap();
-        for (width, height) in [(44, 308), (88, 88)] {
-            compact.set_size(PhysicalSize::new(width, height)).unwrap();
-            compact
-                .set_position(PhysicalPosition::new(40, 140))
-                .unwrap();
-            let saved = compact.outer_position().unwrap();
-            for dx in [200, 400, -300] {
-                compact.show().unwrap();
-                show_panel(app.handle().clone(), None);
-                main.set_position(PhysicalPosition::new(saved.x + dx, saved.y + 75))
-                    .unwrap();
-                assert_ne!(main.outer_position().unwrap(), saved);
-                collapse_panel(app.handle().clone());
-                assert_eq!(
-                    compact.outer_position().unwrap(),
-                    saved,
-                    "{width}x{height} dx={dx}"
-                );
-            }
-        }
-        compact.destroy().unwrap();
-        main.destroy().unwrap();
-        app.cleanup_before_exit();
-    }
-    #[test]
-    fn panel_fits_work_area_for_either_edge() {
-        for left in [-1920, 0, 1920] {
-            for width in [44, 58, 88, 124] {
-                for x in (left - 100..=left + 2020).step_by(7) {
-                    for right in [false, true] {
-                        let panel = aligned(x, width, 460, right, left, 1920, 8);
-                        assert!((left + 8..=left + 1920 - 460 - 8).contains(&panel));
-                        let expected = if right { x + width - 460 } else { x };
-                        if (left + 8..=left + 1920 - 460 - 8).contains(&expected) {
-                            assert_eq!(panel, expected);
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 #[tauri::command]
 fn panel_visible(app: AppHandle) -> bool {
     app.get_webview_window("main")
         .is_some_and(|w| w.is_visible().unwrap_or(false))
 }
 
+/// 关闭整个程序（桌面面板右上角叉号、Alt+F4 与托盘退出走同一路径）。
 #[tauri::command]
-fn collapse_panel(app: AppHandle) {
-    if let Some(main) = app.get_webview_window("main") {
-        let _ = main.hide();
-        let _ = app.emit_to("floating", "panel-visibility", false);
-    }
+fn close_program(app: AppHandle) {
+    app.exit(0);
 }
 
 #[tauri::command]
 fn show_panel(app: AppHandle, page: Option<String>) {
     if let Some(window) = app.get_webview_window("main") {
-        if !panel_visible(app.clone()) {
-            if let Some(compact) = app.get_webview_window("floating") {
-                place_panel(&window, &compact);
-                let _ = compact.hide();
-            }
-        }
-        if let Some(details) = app.get_webview_window("ring-details") {
-            let _ = details.hide();
-        }
-        let _ = app.emit_to("floating", "panel-visibility", true);
+        desktop::attach(&window);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.emit_to("main", "panel-shown", ());
-        let _ = window.set_focus();
         if let Some(page) = page {
             let _ = window.emit("navigate", page);
         }
@@ -244,100 +105,14 @@ fn project_home() -> Result<(), String> {
         .map(|_| ())
         .map_err(|_| "无法打开平台页面".into())
 }
-// 只有细环第一次悬停才创建详情窗口。独立窗口不改变细环的吸附位置或鼠标命中范围。
-#[tauri::command]
-async fn prepare_details(app: AppHandle) -> Result<(), String> {
-    if app.get_webview_window("ring-details").is_none() {
-        tauri::WebviewWindowBuilder::new(
-            &app,
-            "ring-details",
-            tauri::WebviewUrl::App("index.html#ring-details".into()),
-        )
-        .title("Quota")
-        .inner_size(360., 170.)
-        .decorations(false)
-        .transparent(true)
-        .no_redirection_bitmap(true)
-        .shadow(false)
-        .visible(false)
-        .focusable(false)
-        .focused(false)
-        .skip_taskbar(true)
-        .always_on_top(true)
-        .resizable(false)
-        .build()
-        .map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn place_details(app: AppHandle, top: f64, height: f64) -> bool {
-    let (Some(rail), Some(card)) = (
-        app.get_webview_window("floating"),
-        app.get_webview_window("ring-details"),
-    ) else {
-        return false;
-    };
-    // 上一项的异步测量可能在打开面板后才完成，不能让提示卡再次盖住面板。
-    if !rail.is_visible().unwrap_or(false) {
-        return false;
-    }
-    let (Ok(pos), Ok(size), Ok(Some(monitor))) = (
-        rail.outer_position(),
-        rail.outer_size(),
-        rail.current_monitor(),
-    ) else {
-        return false;
-    };
-    let area = monitor.work_area();
-    let px = |value: f64| (value * monitor.scale_factor()).round() as i32;
-    let gap = px(12.);
-    let w = px(360.).min(area.size.width as i32 - 2 * gap).max(1);
-    let h = px(height.ceil())
-        .min(area.size.height as i32 - 2 * gap)
-        .max(1);
-    let left = area.position.x;
-    let mut x = pos.x - w - gap;
-    if x < left {
-        x = pos.x + size.width as i32 + gap;
-    }
-    let x = x.clamp(left, left + area.size.width as i32 - w);
-    let y = (pos.y + px(top)).clamp(
-        area.position.y,
-        area.position.y + area.size.height as i32 - h,
-    );
-    card.set_position(tauri::PhysicalPosition::new(x, y))
-        .is_ok()
-        && card
-            .set_size(tauri::PhysicalSize::new(w as u32, h as u32))
-            .is_ok()
-}
-
-#[tauri::command]
-fn compact_menu(
-    window: tauri::WebviewWindow,
-    items: tauri::State<TrayItems>,
-    rail: bool,
-) -> Result<(), String> {
-    let [open, _, refresh, settings, exit] = &items.0;
-    let menu = if rail {
-        Menu::with_items(&window, &[refresh, settings, exit])
-    } else {
-        Menu::with_items(&window, &[open, refresh, settings, exit])
-    }
-    .map_err(|e| e.to_string())?;
-    window.popup_menu(&menu).map_err(|e| e.to_string())
-}
-
 fn toggle_window(app: &AppHandle) {
     if panel_visible(app.clone()) {
-        // 从托盘隐藏展开态时不弹回悬浮窗，下一次点击恢复刚刚隐藏的页面。
+        // 托盘仅切换桌面面板显隐；关闭程序请使用面板右上角叉号或托盘“退出”。
         if let Some(main) = app.get_webview_window("main") {
             let _ = main.hide();
         }
     } else {
-        let _ = app.emit_to("floating", "toggle_float", ());
+        show_panel(app.clone(), None);
     }
 }
 fn tray(app: &AppHandle) -> tauri::Result<()> {
@@ -358,11 +133,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
             "toggle" => toggle_window(app),
             "settings" => show_panel(app.clone(), Some("settings".into())),
             "refresh" => {
-                if panel_visible(app.clone()) {
-                    let _ = app.emit_to("main", "refresh", ());
-                } else {
-                    let _ = app.emit_to("floating", "refresh-float", ());
-                }
+                let _ = app.emit_to("main", "refresh", ());
             }
             "exit" => app.exit(0),
             _ => {}
@@ -400,43 +171,23 @@ fn rendered(app: AppHandle, window: tauri::WebviewWindow, ok: bool, echoed: bool
         }
         return true;
     }
-    let flag = match window.label() {
-        "main" => 1,
-        "floating" => 2,
-        _ => 0,
-    };
-    if smoke.0.fetch_or(flag, std::sync::atomic::Ordering::SeqCst) | flag == 3 {
-        println!("Both WebViews rendered");
-        // 当前 IPC 仍持有 WebView，等回调返回后再逐窗释放，避免提前退出事件循环。
-        let handle = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(150));
-            for view in handle.webview_windows().values() {
-                let _ = view.destroy();
-            }
-        });
+    if window.label() != "main" {
+        return false;
     }
+    smoke.0.store(1, std::sync::atomic::Ordering::SeqCst);
+    println!("WebView rendered");
+    // 当前 IPC 仍持有 WebView，等回调返回后再逐窗释放，避免提前退出事件循环。
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        for view in handle.webview_windows().values() {
+            let _ = view.destroy();
+        }
+    });
     true
 }
 
 fn main() {
-    // CLI：导入 DyberPet 桌宠（供设置页之外的批量/脚本使用），不启动界面也不占用单实例互斥量。
-    let cli_args: Vec<String> = std::env::args().collect();
-    if let Some(pos) = cli_args.iter().position(|a| a == "--import-pet") {
-        let path = cli_args
-            .get(pos + 1)
-            .map(std::path::PathBuf::from)
-            .unwrap_or_default();
-        let enable = cli_args.iter().any(|a| a == "--enable");
-        match pet_custom::cli_import(&path, enable) {
-            Ok(line) => println!("{line}"),
-            Err(error) => {
-                eprintln!("IMPORT_FAILED {error}");
-                std::process::exit(2);
-            }
-        }
-        return;
-    }
     let smoke = std::env::args().any(|a| a == "--smoke-test");
     // 与 1.x 共用互斥量，阻止不同版本并发写同一数据目录。
     let name: Vec<_> = if smoke {
@@ -466,24 +217,16 @@ fn main() {
         settings::Store::open().expect("无法打开 Quota 设置")
     };
     crate::quota::runtime::init(store.dir.clone());
-    let asset_dir = store.dir.clone();
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .register_uri_scheme_protocol("quota-pet", move |_ctx, request| {
-            pet_custom::serve_asset(&asset_dir, request.uri().path())
-        })
         .manage(SharedScanner::default())
         .manage(SharedMonitor::default())
-        .manage(SharedHosts::default())
         .manage(std::sync::Mutex::new(notices::Notices::default()))
         .manage(store)
         .invoke_handler({
             let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
                 localize_tray,
-                compact_menu,
-                prepare_details,
-                place_details,
                 project_home,
                 provider_home,
                 login::start_login,
@@ -491,10 +234,10 @@ fn main() {
                 login::finish_login,
                 login::test_connection,
                 show_panel,
+                close_program,
                 panel_visible,
                 surface::apply_surface,
                 surface::window_dragging,
-                collapse_panel,
                 rendered,
                 scan_usage,
                 local_report,
@@ -517,15 +260,6 @@ fn main() {
                 check_update,
                 install_update,
                 cancel_download,
-                pet_state,
-                pet_ready,
-                change_pet,
-                import_pet_host,
-                pet_import::import_dyberpet_pet,
-                pet_custom::custom_pets,
-                pet_custom::custom_pet,
-                pet_custom::import_custom_pet,
-                pet_custom::remove_custom_pet,
                 quota::commands::quota_catalog,
                 quota::commands::quota_test_connection,
                 quota::commands::quota_browser_open,
@@ -537,33 +271,7 @@ fn main() {
             move |call: tauri::ipc::Invoke<tauri::Wry>| {
                 // 第三方登录页面不属于本地面板，拒绝它们调用自定义桌面命令。
                 let label = call.message.webview().label().to_owned();
-                let allowed = match label.as_str() {
-                    "main" | "floating" => true,
-                    "ring-details" => matches!(
-                        call.message.command(),
-                        "configuration"
-                            | "notices"
-                            | "snapshots"
-                            | "apply_surface"
-                            | "place_details"
-                    ),
-                    // 内置桌宠窗口只允许读取展示数据、修改桌宠相关偏好与打开主面板。
-                    l if l.starts_with("pet-") => matches!(
-                        call.message.command(),
-                        "configuration"
-                            | "notices"
-                            | "snapshots"
-                            | "quota_catalog"
-                            | "save_preferences"
-                            | "show_panel"
-                            | "pet_ready"
-                            | "pet_state"
-                            | "custom_pets"
-                            | "custom_pet"
-                    ),
-                    _ => false,
-                };
-                allowed && dispatch(call)
+                label == "main" && dispatch(call)
             }
         })
         .setup(move |app| {
@@ -577,33 +285,31 @@ fn main() {
                 return Ok(());
             }
             tray(app.handle())?;
+            // 主面板初始隐藏创建，先挂到桌面层再交由前端显示，避免闪现到其他程序上方。
+            if let Some(main) = app.get_webview_window("main") {
+                desktop::attach(&main);
+            }
             monitor::start(app.handle().clone());
-            pet::start(app.handle().clone());
             notices::start(app.handle().clone());
             cc_switch::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
             let label = window.label();
-            // 登录页与桌宠窗口由自身生命周期管理；桌宠关闭需真正销毁窗口而非隐藏。
-            if label.starts_with("login-") || label.starts_with("pet-") {
+            // 登录页由自身生命周期管理，关闭即销毁临时窗口。
+            if label.starts_with("login-") {
                 return;
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
-                // 关闭面板仍需保持托盘采集，只有托盘的退出操作结束进程。
+                // 仅保留桌面面板一种窗口；关闭请求（Alt+F4/系统关闭）等同退出程序。
                 api.prevent_close();
-                if window.label() == "main" {
-                    collapse_panel(window.app_handle().clone());
-                } else {
-                    let _ = window.hide();
-                }
+                window.app_handle().exit(0);
             }
         })
         .build(tauri::generate_context!())
         .expect("Quota startup failed");
-    result.run(move |app, event| {
+    result.run(move |_app, event| {
         if matches!(event, tauri::RunEvent::Exit) {
-            pet::stop(app);
             unsafe {
                 CloseHandle(lock);
             }

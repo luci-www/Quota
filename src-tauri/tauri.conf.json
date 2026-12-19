@@ -20,7 +20,7 @@
         "maxWidth": 560,
         "minHeight": 252,
         "resizable": false,
-        "alwaysOnTop": true,
+        "alwaysOnTop": false,
         "skipTaskbar": true,
         "shadow": false,
         "center": true,
@@ -28,25 +28,10 @@
         "decorations": false,
         "noRedirectionBitmap": true,
         "transparent": true
-      },
-      {
-        "label": "floating",
-        "title": "Quota · 悬浮窗",
-        "url": "index.html#floating",
-        "width": 88,
-        "height": 88,
-        "resizable": false,
-        "visible": false,
-        "noRedirectionBitmap": true,
-        "transparent": true,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "decorations": false,
-        "shadow": false
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: http://quota-pet.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
     }
   },
   "bundle": {

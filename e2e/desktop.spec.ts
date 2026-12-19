@@ -1,13 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { activitySeries } from '../src/activity'
-import { railOutline, railPlacement } from '../src/railGeometry'
 
-async function launch(page: Page, floating: boolean | 'pet' = false) {
-  if (!floating)
-    await page.exposeFunction('fitFixture', (height: number) =>
-      page.setViewportSize({ width: 460, height }),
-    )
+async function launch(page: Page) {
+  await page.exposeFunction('fitFixture', (height: number) =>
+    page.setViewportSize({ width: 460, height }),
+  )
   const issues: string[] = []
   page.on('pageerror', (e) => issues.push(e.message))
   // 测试桥只在 Playwright 注入，发布包内无预览账户或随机读数。
@@ -46,6 +44,7 @@ async function launch(page: Page, floating: boolean | 'pet' = false) {
       quiet: false,
       edge_hide: true,
       auto_collapse: true,
+      panel_locked: false,
     }
     const accounts = ['codex', 'claude', 'cursor', 'antigravity', 'deepseek'].map((id) => ({
       id,
@@ -147,9 +146,10 @@ async function launch(page: Page, floating: boolean | 'pet' = false) {
       prefs.floating = (e as CustomEvent).detail
       emit('configuration', structuredClone(config))
     })
+    localStorage.setItem('quota.window.panel', '[0,0]')
     const area = { position: { x: 0, y: 0 }, size: { width: 1920, height: 1032 } }
     const monitor = { ...area, workArea: area, scaleFactor: 1 }
-    const bounds = { x: 0, y: 0, width: 88, height: 88 }
+    const bounds = { x: 0, y: 0, width: 460, height: 612 }
     Object.assign(window, { bounds })
     window.addEventListener('fixture-move', (e) => {
       Object.assign(bounds, (e as CustomEvent).detail)
@@ -470,6 +470,9 @@ async function launch(page: Page, floating: boolean | 'pet' = false) {
             case 'show_panel':
               ;((window as any).opened ??= []).push(prefs.active)
               return
+            case 'close_program':
+              ;(window as any).closedApp = true
+              return
             case 'collapse_panel':
             case 'prepare_details':
             case 'compact_menu':
@@ -486,9 +489,7 @@ async function launch(page: Page, floating: boolean | 'pet' = false) {
       },
     })
   })
-  await page.goto('/' + (floating === 'pet' ? '#pet-0' : floating ? '#floating' : ''), {
-    waitUntil: 'domcontentloaded',
-  })
+  await page.goto('/', { waitUntil: 'domcontentloaded' })
   return issues
 }
 test('compact platform overview', async ({ page }, info) => {
@@ -563,18 +564,21 @@ test('platform list and header share a persistent order without changing the sel
   await page.getByRole('checkbox', { name: 'Claude 显示' }).uncheck()
   await expect(chips).toHaveText(moved.filter((x) => x !== 'Claude Code'))
   await page.keyboard.press('Escape')
+  // 拖动标题栏只移动桌面面板，不再意外改变平台顺序
+  const before = await page.evaluate(() => (window as any).bounds)
   await chips.nth(0).dragTo(chips.nth(1))
-  await expect(chips).toHaveText(['Codex', 'Cursor', 'Gemini', 'DeepSeek'])
+  await expect(chips).toHaveText(moved.filter((x) => x !== 'Claude Code'))
+  await expect.poll(() => page.evaluate(() => (window as any).bounds)).not.toEqual(before)
   await expect(page.locator('.chip.selected')).toHaveText('Codex')
   await page.keyboard.press('Control+k')
   await page.getByRole('checkbox', { name: 'Claude 显示' }).check()
-  await expect(chips).toHaveText(['Codex', 'Cursor', 'Claude Code', 'Gemini', 'DeepSeek'])
+  await expect(chips).toHaveText(moved)
   const search = page.getByPlaceholder('搜索 AI 平台')
   await search.fill('编程')
   await expect(entries).toHaveText(['Codex', 'Claude'])
   await search.press('ArrowDown')
   await page.keyboard.press('Alt+ArrowDown')
-  await expect(chips).toHaveText(['Claude Code', 'Cursor', 'Codex', 'Gemini', 'DeepSeek'])
+  await expect(chips).toHaveText(['Cursor', 'Claude Code', 'Codex', 'Gemini', 'DeepSeek'])
   await search.fill('谷歌 agy')
   await expect(entries).toHaveText(['Gemini'])
   await search.press('Control+d')
@@ -583,48 +587,10 @@ test('platform list and header share a persistent order without changing the sel
   await expect(chips).toHaveCount(5)
   await page.keyboard.press('Escape')
   await page.reload()
-  await expect(chips).toHaveText(['Claude Code', 'Cursor', 'Codex', 'Gemini', 'DeepSeek'])
+  await expect(chips).toHaveText(['Cursor', 'Claude Code', 'Codex', 'Gemini', 'DeepSeek'])
   await page.locator('.chip-row').hover()
   await page.getByTitle('向右滚动').click()
   await expect(chips.nth(3)).toHaveCSS('opacity', '1')
-  expect(issues).toEqual([])
-})
-test('unconnected shortcuts and ring-only order survive rearranging', async ({ page }) => {
-  const issues = await launch(page)
-  await page.keyboard.press('Control+k')
-  await page.getByRole('checkbox', { name: 'MiMo 显示' }).check()
-  await page.getByRole('checkbox', { name: 'OpenAI API 显示' }).check()
-  await page
-    .locator('[data-entry="add-openai"] .grip')
-    .dragTo(page.locator('.provider-entry[data-entry="add-mimo"] .identity'))
-  const chips = page.locator('.chip-scroll .chip')
-  await expect(chips).toHaveText([
-    'Codex',
-    'Claude Code',
-    'Cursor',
-    'Gemini',
-    'DeepSeek',
-    'OpenAI API',
-    'MiMo',
-  ])
-  await page.keyboard.press('Escape')
-  await page.setViewportSize({ width: 58, height: 526 })
-  await page.goto('/#floating')
-  await page.reload()
-  await page.evaluate(() =>
-    window.dispatchEvent(new CustomEvent('fixture-style', { detail: 'light_ring' })),
-  )
-  const buttons = page.locator('.rail button')
-  await expect(buttons).toHaveCount(7)
-  await page.mouse.move(28, 45)
-  await page.mouse.down()
-  await expect(buttons.first()).toHaveClass(/moving/)
-  await page.mouse.move(28, 117, { steps: 6 })
-  await page.mouse.up()
-  await expect(buttons.first().locator('img')).toHaveClass(/claude/)
-  await page.goto('/')
-  await page.reload()
-  await expect(chips.first()).toHaveText('Codex')
   expect(issues).toEqual([])
 })
 test('the Pro Lite API row opens organization settings and can return', async ({ page }) => {
@@ -775,57 +741,10 @@ test('title controls and vertical chip movement drag without accidental activati
     await expect.poll(box).toMatchObject({ x, y })
     await expect(page.locator('.chip.selected')).toHaveText('Codex')
     await expect(page.locator('.picker')).not.toBeVisible()
-    await expect(page.getByTitle('固定面板')).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.getByTitle('关闭程序')).toBeVisible()
   }
   await page.getByRole('button', { name: '管理平台' }).click()
   await expect(page.locator('.picker')).toBeVisible()
-  expect(issues).toEqual([])
-})
-test('original compact quota typography and provider-supplied history only', async ({ page }) => {
-  const issues = await launch(page)
-  await page.setViewportSize({ width: 360, height: 240 })
-  await page.goto('/?fixture=details#ring-details')
-  await page.waitForFunction(() => !!(window as any).ringReady)
-  const card = page.locator('.hover-card')
-  async function display(history: number[]) {
-    await page.evaluate((h) => {
-      const q = {
-        title: '7d',
-        remaining: 59,
-        minutes: 10080,
-        reset: Date.now() / 1000 + 439200,
-        remaining_history: h,
-      }
-      const data = { windows: [q], plan: 'prolite', at: Date.now() / 1000, metrics: {} }
-      window.dispatchEvent(
-        new CustomEvent('fixture-reading', {
-          detail: [
-            'codex',
-            {
-              revision: 'codex',
-              history: [
-                [1, 100],
-                [2, 60],
-              ],
-              data,
-            },
-          ],
-        }),
-      )
-      window.dispatchEvent(new CustomEvent('fixture-hover', { detail: { id: 'codex', top: 22 } }))
-    }, history)
-  }
-  await display([])
-  await expect(card).toContainText('接口数据')
-  await expect(card.locator('.metric b')).toHaveText('剩余 59%')
-  await expect(card.locator('.metric b')).toHaveCSS('font-size', '18px')
-  await expect(card.locator('.gauge')).toHaveCSS('height', '6px')
-  await expect(card.locator('svg')).toHaveCount(0)
-  await expect(card).toHaveCSS('height', '145px')
-  await display([89, 75, 59])
-  await expect(card.getByText('每周额度 · 剩余额度历史')).toBeVisible()
-  await expect(card.locator('svg')).toHaveCSS('height', '38px')
-  await expect(card).toHaveCSS('height', '220px')
   expect(issues).toEqual([])
 })
 test('panel fonts follow the Windows reference and Gemini source stays optional', async ({ page }) => {
@@ -1217,50 +1136,11 @@ test('single quota, empty credit history and consistent detail buttons', async (
   await page.screenshot({ path: info.outputPath('credit-empty.png') })
   expect(issues).toEqual([])
 })
-test('ball has continuous motion, antialiasing clearance and skips hidden frames', async ({
-  page,
-}, info) => {
-  await page.setViewportSize({ width: 88, height: 88 })
-  const issues = await launch(page, true)
-  await page.evaluate(() =>
-    window.dispatchEvent(
-      new CustomEvent('fixture-reading', {
-        detail: [
-          'codex',
-          {
-            revision: 'codex',
-            data: {
-              at: Date.now() / 1000,
-              windows: [{ title: '7d', remaining: 50, minutes: 10080 }],
-              metrics: {},
-            },
-          },
-        ],
-      }),
-    ),
-  )
-  const liquid = page.locator('.water .liquid')
-  await expect(liquid).toBeVisible()
-  const initial = await liquid.getAttribute('d')
-  await page.screenshot({ path: info.outputPath('ball-a.png'), omitBackground: true })
-  await expect.poll(() => liquid.getAttribute('d')).not.toBe(initial)
-  await page.waitForTimeout(440)
-  await page.screenshot({ path: info.outputPath('ball-b.png'), omitBackground: true })
-  const shell = await page.locator('.shell').boundingBox()
-  expect(shell!.x).toBeGreaterThan(2.5)
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-expanded', { detail: true })))
-  const hiddenPath = await liquid.getAttribute('d')
-  await page.waitForTimeout(150)
-  expect(await liquid.getAttribute('d')).toBe(hiddenPath)
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-expanded', { detail: false })))
-  await expect.poll(() => liquid.getAttribute('d')).not.toBe(hiddenPath)
-  expect(issues).toEqual([])
-})
 test('settings scroll is clipped below fixed tabs and resets on switch', async ({ page }, info) => {
   const issues = await launch(page)
   await page.keyboard.press('Control+,')
-  await page.locator('.home-link').filter({ hasText: '悬浮与桌宠' }).click()
-  await expect(page.getByLabel('悬浮样式').locator('option')).toHaveText(['悬浮球', '细环', '仅托盘'])
+  await page.locator('.home-link').filter({ hasText: '外观' }).click()
+  await expect(page.locator('.home-link').filter({ hasText: '悬浮与桌宠' })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await page.locator('.home-link').filter({ hasText: '采集与提醒' }).click()
   await page.getByText('提醒规则').click()
@@ -1324,65 +1204,41 @@ test('usage history requires a valid inclusive range and explicit confirmation',
 test('original settings navigation', async ({ page }, info) => {
   const issues = await launch(page)
   await page.getByTitle('设置', { exact: true }).click()
-  await expect(page.locator('.home-link')).toHaveCount(5)
+  await expect(page.locator('.home-link')).toHaveCount(4)
+  await expect(page.locator('.home-link').filter({ hasText: '悬浮与桌宠' })).toHaveCount(0)
+  await expect(page.locator('.home-link').filter({ hasText: '桌宠' })).toHaveCount(0)
   await page.screenshot({ path: info.outputPath('settings.png') })
-  for (const [key, name] of ['外观', '悬浮与桌宠', '应用与启动', '采集与提醒', '系统与数据'].entries()) {
+  for (const [key, name] of ['外观', '应用与启动', '采集与提醒', '系统与数据'].entries()) {
     await page.locator('.home-link').filter({ hasText: name }).click()
     await expect(page.locator('.titlebar h1')).toHaveText(name)
-    await page.screenshot({
-      path: info.outputPath(['appearance', 'desktop', 'app', 'collection', 'system'][key] + '.png'),
-    })
+    await page.screenshot({ path: info.outputPath(['appearance', 'app', 'collection', 'system'][key] + '.png') })
     if (key === 1) {
-      await expect(page.getByText('开机自动运行', { exact: true })).toHaveCount(0)
-      const style = page.getByLabel('悬浮样式')
-      await style.selectOption('light_ring')
-      await expect(page.getByText('贴边自动隐藏', { exact: true })).toHaveCount(0)
-      await page.getByLabel('圆环颜色跟随主题').uncheck()
-      await page.getByLabel('圆环自定义颜色').fill('#778899')
-      await page.getByLabel('圆环自定义颜色').blur()
-      await expect(page.getByLabel('选择颜色')).toHaveValue('#778899')
-      await style.selectOption('ball')
-      await expect(page.getByText('贴边自动隐藏', { exact: true })).toBeVisible()
-      await page.getByRole('button', { name: '桌宠', exact: true }).click()
-      await page.screenshot({ path: info.outputPath('pets.png') })
-      await expect(page.getByText('导入自己的桌宠', { exact: true })).toBeVisible()
-      await expect(page.getByRole('button', { name: '导入文件夹' })).toBeVisible()
-      await expect(page.getByRole('button', { name: '导入 ZIP' })).toBeVisible()
-      await expect(page.locator('.custom-role')).toContainText('咕咕嘎嘎')
-      await expect(page.locator('.custom-role')).toContainText('作者：氧化钙你五月')
-      await page.locator('.custom-role button.outline').filter({ hasText: '设为默认' }).click()
-      await expect(page.locator('.custom-role .selected')).toContainText('默认')
-      await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('saved-prefs') || '{}').pets?.[0])).toBe('dyber:pet-gugu')
-      await page.getByRole('button', { name: '导入文件夹' }).click()
-      await expect.poll(() => page.evaluate(() => (window as any).importedPet)).toBe('D:/BaiduNetdiskDownload/咕咕嘎嘎')
-      await page.getByTitle('新增实例').first().click()
-      await expect(page.getByText('小豆', { exact: true })).toBeVisible()
-      await expect(page.getByText('安装', { exact: true })).toHaveCount(0)
-      await expect(page.getByLabel('启用桌宠')).toBeEnabled()
-      await page.getByText('关闭全部桌宠').click()
-      await expect(page.getByText('关闭全部桌宠')).toHaveCount(0)
-    }
-    if (key === 2) {
       await expect(page.getByText('开机自动运行', { exact: true })).toBeVisible()
       await expect(page.getByText('启用多账户', { exact: true })).toBeVisible()
       await expect(page.getByText('内置 CC Switch', { exact: true })).toBeVisible()
       await page.getByText('账户档案', { exact: true }).click()
       await expect(page.getByText('添加账户', { exact: true })).toBeVisible()
     }
-    if (key === 3) {
+    if (key === 2) {
       await page.getByText('提醒规则').click()
       await page.getByText('低额度提醒', { exact: true }).click()
       await expect(page.getByText('剩余额度阈值', { exact: false })).toBeVisible()
     }
-    if (key === 4) {
+    if (key === 3) {
+      await page.getByRole('button', { name: '更新与关于', exact: true }).click()
+      await expect(page.getByText('软件更新', { exact: true })).toBeVisible()
+      await expect(page.getByText('桌宠', { exact: true })).toHaveCount(0)
       for (const lang of ['en', 'zh-tw', 'ja', 'ko', 'zh-cn']) {
+        await page.locator('.section-tabs button').first().click()
         await page.getByLabel('Language').selectOption(lang)
         await expect(page.locator('html')).toHaveAttribute('lang', lang)
         expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+        await page.locator('.section-tabs button').nth(1).click()
+        await expect(page.locator('.settings-content')).toContainText('Quota')
       }
     }
     await page.locator('button.back').click()
-    await expect(page.locator('.home-link')).toHaveCount(5)
+    await expect(page.locator('.home-link')).toHaveCount(4)
   }
   await page.screenshot({ path: info.outputPath('settings-returned.png') })
   await page.getByText('管理连接').click()
@@ -1392,7 +1248,7 @@ test('original settings navigation', async ({ page }, info) => {
   for (let i = 0; i < 4 && !(await page.locator('.home-link').count()); i++) {
     await page.locator('button.back').first().click()
   }
-  await expect(page.locator('.home-link')).toHaveCount(5)
+  await expect(page.locator('.home-link')).toHaveCount(4)
   await page.locator('.home-link').first().click()
   await page.getByText('浅色', { exact: true }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
@@ -1504,88 +1360,6 @@ test('平台切换与账户连接合并，包含中国平台、火山引擎与�
   await page.screenshot({ path: info.outputPath('custom-connect.png') })
   expect(issues).toEqual([])
 })
-test('悬浮球只显示平台名与余额', async ({ page }, info) => {
-  await page.setViewportSize({ width: 88, height: 88 })
-  const issues = await launch(page, true)
-  await page.evaluate(() =>
-    window.dispatchEvent(new CustomEvent('fixture-prefs', { detail: { active: 'deepseek' } })),
-  )
-  const ball = page.locator('.money-ball')
-  await expect(ball).toContainText('DeepSeek')
-  await expect(ball).toContainText('¥99.92')
-  await expect(ball).not.toContainText('今日使用')
-  await expect(ball).not.toContainText('余额')
-  await page.screenshot({ path: info.outputPath('float-balance.png'), omitBackground: true })
-  expect(issues).toEqual([])
-})
-test('内置桌宠窗口显示角色、用量气泡与右键菜单', async ({ page }, info) => {
-  await page.setViewportSize({ width: 250, height: 300 })
-  const issues = await launch(page, 'pet')
-  const pet = page.locator('.pet-window')
-  await expect(pet).toHaveClass(/bean/)
-  const bubble = pet.locator('.bubble')
-  await expect(bubble).toContainText('Codex')
-  await expect(bubble.locator('.value')).toHaveText('82%')
-  await expect(bubble.locator('.sub')).toContainText('重置')
-  expect(await page.evaluate(() => (window as any).petReady)).toBe(0)
-  await page.screenshot({ path: info.outputPath('pet-bean.png'), omitBackground: true })
-  // 点击有跳动反馈
-  await pet.locator('.pet-stage').click({ position: { x: 85, y: 90 } })
-  await expect(pet).toHaveClass(/bouncing/)
-  // 右键菜单可切换形象，偏好保存后角色立即更新
-  await pet.click({ button: 'right', position: { x: 200, y: 250 } })
-  await expect(pet.locator('.pet-menu')).toBeVisible()
-  await page.screenshot({ path: info.outputPath('pet-menu.png'), omitBackground: true })
-  await pet.locator('.roles button').filter({ hasText: '小橘猫' }).click()
-  await expect(pet).toHaveClass(/cat/)
-  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('saved-prefs') || '{}').pets)).toEqual([
-    'cat',
-  ])
-  // 切换用量气泡开关并打开主面板
-  await pet.click({ button: 'right', position: { x: 200, y: 250 } })
-  await pet.getByRole('button', { name: '隐藏用量气泡' }).click()
-  await expect(bubble).toBeHidden()
-  await pet.click({ button: 'right', position: { x: 200, y: 250 } })
-  await pet.getByRole('button', { name: '打开 Quota 面板' }).click()
-  await expect.poll(() => page.evaluate(() => (window as any).opened)).toEqual(['codex'])
-  // 小鲸鱼形象截图
-  await page.evaluate(() =>
-    window.dispatchEvent(new CustomEvent('fixture-prefs', { detail: { pets: ['whale'] } })),
-  )
-  await expect(pet).toHaveClass(/whale/)
-  await page.screenshot({ path: info.outputPath('pet-whale.png'), omitBackground: true })
-  expect(issues).toEqual([])
-})
-test('自定义 DyberPet 桌宠窗口播放帧动画并在菜单中可切换', async ({ page }, info) => {
-  await page.setViewportSize({ width: 250, height: 300 })
-  const issues = await launch(page, 'pet')
-  const pet = page.locator('.pet-window')
-  await page.evaluate(() =>
-    window.dispatchEvent(new CustomEvent('fixture-prefs', { detail: { pets: ['dyber:pet-gugu'] } })),
-  )
-  await expect(pet).toHaveClass(/custom/)
-  const frame = pet.locator('img.custom-frame')
-  await expect(frame).toBeVisible()
-  await expect(frame).toHaveAttribute('src', /^data:image\/svg\+xml/)
-  await expect(frame).toHaveAttribute('alt', '咕咕嘎嘎')
-  await expect(pet.locator('.bubble')).toContainText('Codex')
-  await page.screenshot({ path: info.outputPath('pet-gugu.png'), omitBackground: true })
-  // 单击触发互动动作并保持跳动反馈
-  await pet.locator('.pet-stage').click({ position: { x: 85, y: 110 } })
-  await expect(pet).toHaveClass(/bouncing/)
-  // 右键菜单列出内置与自定义形象，切回内置再切回自定义都能生效
-  await pet.click({ button: 'right', position: { x: 200, y: 250 } })
-  await expect(pet.locator('.pet-menu')).toBeVisible()
-  await expect(pet.locator('.roles button').filter({ hasText: '咕咕嘎嘎' })).toBeVisible()
-  await pet.locator('.roles button').filter({ hasText: '小橘猫' }).click()
-  await expect(pet).toHaveClass(/cat/)
-  await expect(pet.locator('img.custom-frame')).toHaveCount(0)
-  await pet.click({ button: 'right', position: { x: 200, y: 250 } })
-  await pet.locator('.roles button').filter({ hasText: '咕咕嘎嘎' }).click()
-  await expect(pet).toHaveClass(/custom/)
-  await expect(pet.locator('img.custom-frame')).toBeVisible()
-  expect(issues).toEqual([])
-})
 test('主面板背景粒子与全部本机 CLI 来源清单可见', async ({ page }, info) => {
   const issues = await launch(page)
   const particles = page.locator('.frame > canvas.particles')
@@ -1616,124 +1390,6 @@ test('主面板背景粒子与全部本机 CLI 来源清单可见', async ({ pag
   await page.screenshot({ path: info.outputPath('cli-coverage.png') })
   expect(issues).toEqual([])
 })
-test('悬浮球和细环各自保留位置，展开面板并切换样式时不串位', async ({ page }) => {
-  await page.setViewportSize({ width: 88, height: 420 })
-  const issues = await launch(page, true)
-  const move = (x: number, y: number) =>
-    page.evaluate((detail) => window.dispatchEvent(new CustomEvent('fixture-move', { detail })), {
-      x,
-      y,
-    })
-  const toggle = (expanded: boolean, style: string) =>
-    page.evaluate(
-      ({ expanded, style }) => {
-        window.dispatchEvent(new CustomEvent('fixture-expanded', { detail: expanded }))
-        window.dispatchEvent(new CustomEvent('fixture-style', { detail: style }))
-      },
-      { expanded, style },
-    )
-  const pos = () => page.evaluate(() => (window as any).bounds)
-  const saved = () =>
-    page.evaluate(() =>
-      ['floating', 'rail'].map((key) => localStorage.getItem('quota.window.' + key)),
-    )
-  await expect.poll(pos).toMatchObject({ width: 88, x: 1796 })
-  await move(410, 200)
-  await expect.poll(saved).toEqual(['[410,200]', null])
-  await toggle(true, 'light_ring')
-  await toggle(false, 'light_ring')
-  await expect.poll(pos).toMatchObject({ width: 58 })
-  await move(1858, 240)
-  await expect.poll(saved).toEqual(['[410,200]', '[1862,240]'])
-  for (const style of ['ball', 'light_ring', 'ball', 'light_ring']) {
-    await toggle(true, style)
-    await toggle(false, style)
-    await expect
-      .poll(pos)
-      .toMatchObject(style === 'ball' ? { x: 410, y: 200, width: 88 } : { x: 1862, y: 240, width: 58 })
-    await expect.poll(saved).toEqual(['[410,200]', '[1862,240]'])
-  }
-  expect(issues).toEqual([])
-})
-test('OpenAI 余额环仅在 Codex 可用时打开它', async ({ page }) => {
-  await page.setViewportSize({ width: 58, height: 720 })
-  const issues = await launch(page, true)
-  await expect(page.locator('.ball')).toBeVisible()
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event('fixture-all'))
-    window.dispatchEvent(
-      new CustomEvent('fixture-prefs', { detail: { active: 'claude', floating: 'light_ring' } }),
-    )
-  })
-  const api = page.locator('.rail button').filter({ has: page.locator('img.openai') })
-  for (const enabled of [false, true]) {
-    await page.evaluate(
-      (detail) => window.dispatchEvent(new CustomEvent('fixture-codex-visible', { detail })),
-      enabled,
-    )
-    await expect(page.locator('.rail img.codex')).toHaveCount(Number(enabled))
-    await api.click()
-    await expect
-      .poll(() => page.evaluate(() => (window as any).opened || []))
-      .toEqual(enabled ? ['codex'] : [])
-  }
-  expect(issues).toEqual([])
-})
-test('floating views', async ({ page }, info) => {
-  await page.setViewportSize({ width: 88, height: 88 })
-  const issues = await launch(page, true)
-  await expect(page.locator('.water')).toBeVisible()
-  await expect(page.locator('.water .labels').first()).toContainText('82%')
-  await expect(page.locator('.secondary-ring')).toHaveCount(1)
-  await page.screenshot({ path: info.outputPath('float-ball.png'), omitBackground: true })
-  await page.setViewportSize({ width: 58, height: 386 })
-  await page.evaluate(() =>
-    window.dispatchEvent(new CustomEvent('fixture-style', { detail: 'light_ring' })),
-  )
-  await expect(page.locator('.rail button')).toHaveCount(5)
-  await page.mouse.move(27, 36)
-  await page.mouse.down()
-  await page.mouse.move(39, 36, { steps: 3 })
-  await page.mouse.up()
-  await expect(page.locator('.rail.right button')).toHaveCount(5)
-  await expect(page.locator('.rail button').first().locator('circle')).toHaveCount(4)
-  const box = () => page.evaluate(() => (window as any).bounds)
-  await expect.poll(box).toMatchObject({ x: 1862, y: 230, width: 58, height: 386 })
-  await expect(page.locator('.rail')).toHaveCSS('clip-path', /^polygon/)
-  await page.screenshot({ path: info.outputPath('float-rings.png'), omitBackground: true })
-  await page.clock.install()
-  await page.locator('.rail').dispatchEvent('pointerleave')
-  await page.clock.fastForward(1000)
-  expect(await box()).toMatchObject({ x: 1862 })
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-pins', { detail: 2 })))
-  await expect.poll(box).toMatchObject({ x: 1862, height: 176 })
-  await page.evaluate(() =>
-    window.dispatchEvent(new CustomEvent('fixture-move', { detail: { x: 19, y: 100 } })),
-  )
-  await expect(page.locator('.rail.left')).toBeVisible()
-  await expect.poll(box).toMatchObject({ x: 0, height: 176 })
-  await page.evaluate(() =>
-    window.dispatchEvent(new CustomEvent('fixture-move', { detail: { x: 21, y: 100 } })),
-  )
-  await expect.poll(box).toMatchObject({ x: 21, height: 148 })
-  expect(issues).toEqual([])
-})
-test('rail outline, pinned width and scaled work area', () => {
-  const area = { position: { x: -1920, y: -100 }, size: { width: 1920, height: 1080 } }
-  const place = (x: number, width = 58, content = 342) =>
-    railPlacement(area, 1.5, { x, y: 900 }, 87, width, content)
-  expect(place(-117)).toEqual({ edge: 'right', x: -87, y: 401, width: 87, height: 579 })
-  expect(place(-118).edge).toBe('')
-  expect(place(-99, 40)).toMatchObject({ edge: 'right', x: -60, width: 60 })
-  expect(place(-87, 40)).toMatchObject({ edge: 'right', x: -60, width: 60 })
-  expect(place(-1890, 58, 1400)).toMatchObject({ edge: 'left', x: -1920, y: -52, height: 1032 })
-  const right = railOutline(58, 386, 'right')
-  const left = railOutline(58, 386, 'left')
-  expect(right[0]).toEqual([1, 0])
-  expect(right.at(-1)).toEqual([1, 1])
-  expect(left).toEqual(right.map(([x, y]) => [1 - x, y]))
-  expect(railOutline(58, 358, '').every(([x, y]) => x > 0 && x < 1 && y > 0 && y < 1)).toBe(true)
-})
 test('panel glass can be switched and retains independent theme levels', async ({ page }) => {
   const issues = await launch(page)
   await page.getByTitle('设置', { exact: true }).click()
@@ -1757,43 +1413,54 @@ test('panel glass can be switched and retains independent theme levels', async (
   await expect(slider).toHaveValue('0')
   expect(issues).toEqual([])
 })
-test('stale results and unrelated weekly windows never replace the current pair', async ({ page }) => {
-  await page.setViewportSize({ width: 88, height: 88 })
-  const issues = await launch(page, true)
-  await expect(page.locator('.water .labels').first()).toContainText('82%')
-  await page.evaluate(() => {
-    window.dispatchEvent(
-      new CustomEvent('fixture-reading', {
-        detail: [
-          'codex',
-          {
-            revision: 'codex',
-            data: {
-              windows: [
-                { title: 'Gemini · 5h', minutes: 300, remaining: 60 },
-                { title: 'Claude/GPT · 7d', minutes: 10080, remaining: 30 },
-              ],
-            },
-          },
-        ],
-      }),
-    )
-  })
-  await expect(page.locator('.water .labels').first()).toContainText('60%')
-  await expect(page.locator('.secondary-ring')).toHaveCount(0)
-  await page.evaluate(() =>
-    window.dispatchEvent(
-      new CustomEvent('fixture-reading', {
-        detail: [
-          'codex',
-          {
-            revision: 'old',
-            data: { windows: [{ title: '5h', remaining: 7 }] },
-          },
-        ],
-      }),
-    ),
-  )
-  await expect(page.locator('.water .labels').first()).toContainText('60%')
+
+test('右上角叉号关闭整个程序，不再保留收起/固定按钮', async ({ page }, info) => {
+  const issues = await launch(page)
+  const close = page.locator('.titlebar .round.close')
+  await expect(close).toBeVisible()
+  await expect(close).toHaveAttribute('title', '关闭程序')
+  await expect(page.locator('.titlebar').getByTitle('收起')).toHaveCount(0)
+  await expect(page.getByTitle('固定面板')).toHaveCount(0)
+  await expect(page.getByTitle('锁定位置')).toBeVisible()
+  await page.screenshot({ path: info.outputPath('close-button.png') })
+  await close.click()
+  await expect.poll(() => page.evaluate(() => (window as any).closedApp)).toBe(true)
+  expect(issues).toEqual([])
+})
+test('图钉按钮锁定桌面面板位置，解锁后可以继续拖动', async ({ page }) => {
+  const issues = await launch(page)
+  const box = () => page.evaluate(() => (window as any).bounds)
+  await page.mouse.move(180, 12)
+  await page.mouse.down()
+  await page.mouse.move(212, 30, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(box).toMatchObject({ x: 32, y: 18 })
+  await page.getByTitle('锁定位置').click()
+  await expect(page.getByTitle('位置已锁定，点击解锁')).toHaveAttribute('aria-pressed', 'true')
+  await page.mouse.move(180, 12)
+  await page.mouse.down()
+  await page.mouse.move(260, 80, { steps: 6 })
+  await page.mouse.up()
+  await expect.poll(box).toMatchObject({ x: 32, y: 18 })
+  await page.getByTitle('位置已锁定，点击解锁').click()
+  await expect(page.getByTitle('锁定位置')).toHaveAttribute('aria-pressed', 'false')
+  await page.mouse.move(180, 12)
+  await page.mouse.down()
+  await page.mouse.move(150, 52, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(box).toMatchObject({ x: 2, y: 58 })
+  expect(issues).toEqual([])
+})
+test('桌面面板拖动位置会被记住并在下次启动恢复', async ({ page }) => {
+  const issues = await launch(page)
+  const box = () => page.evaluate(() => (window as any).bounds)
+  await page.mouse.move(120, 12)
+  await page.mouse.down()
+  await page.mouse.move(146, 34, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(box).toMatchObject({ x: 26, y: 22 })
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('quota.window.panel')))
+    .toBe('[26,22]')
   expect(issues).toEqual([])
 })

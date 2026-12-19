@@ -266,9 +266,7 @@ fn record(
     Ok(alerts)
 }
 fn emit(app: &AppHandle, id: &str, status: &Status) {
-    for label in crate::pet::targets(app) {
-        let _ = app.emit_to(&label, "reading", (id, status));
-    }
+    let _ = app.emit_to("main", "reading", (id, status));
 }
 fn auth_notice(
     db: &Connection,
@@ -581,14 +579,9 @@ pub fn start(app: AppHandle) {
                     if running >= 4 || job.status.loading {
                         continue;
                     }
-                    // 原版轻底细环的可见平台也参与刷新，否则非当前平台会一直显示 --。
-                    let on_rail = config.prefs.floating == "light_ring" && a.pinned && !a.profile;
                     let api_for_codex = pro && a.provider == "openai" && !a.profile;
                     if !job.forced
-                        && ((a.id != config.prefs.active
-                            && !a.background
-                            && !on_rail
-                            && !api_for_codex)
+                        && ((a.id != config.prefs.active && !a.background && !api_for_codex)
                             || job.next.is_some_and(|at| at > Instant::now()))
                     {
                         continue;
