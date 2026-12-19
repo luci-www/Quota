@@ -1,36 +1,73 @@
 <h1 align="center">Quota</h1>
-<p align="center"><strong>面向 Windows 的本地优先 AI 额度与用量桌面工具</strong></p>
+<p align="center"><strong>A local-first AI quota &amp; usage desktop tool for Windows</strong></p>
 
-Quota 融合了两条上游思路：以 MIT 许可的 TokenMeter v2.0.3 为桌面外壳与本地统计起点，并入了
-QuotaPanel（Apache-2.0）的多供应商额度接入能力。上游归属与许可详见 `LICENSE` 与 `NOTICE`。
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="#security">Security</a> ·
+  <a href="./README-zh.md">中文</a>
+</p>
 
-## 功能
+Monitor the quota and usage of 30+ AI coding providers in a single always-on desktop panel — CLI logs, browser sessions (CDP), API keys and accounts, right on your desktop without opening a browser tab.
 
-- **在线额度**：29 家供应商（API Key / Cookie / 浏览器会话 CDP / 自定义 JSON 映射），多账户与档案；敏感字段存 Windows 凭据管理器，额度历史存 SQLite。
-- **界面**：透明置顶主面板 460×612、悬浮球 / 贴边细环、托盘、Billing / Analytics / ActivityChart 图表。
-- **提醒**：桌面通知（低额度阈值、静默时段、恢复提醒）与 Webhook，支持平台公告、峰谷与消耗预测。
-- **本机统计**：16 家 CLI / 桌面端日志（Codex、Claude Code、Gemini CLI、Antigravity、Qwen Code、ZCode 桌面端/CLI、DeepSeek Harness、Qoder CN、CodeBuddy Code、Kimi、MiniMax、MiMo、TRAE、豆包 CLI、DeepCode），按日 / 项目 / 模型 / 分钟聚合、分页、Excel 导出。
-- **桌宠**：可选独立 WPF 宿主扩展；支持导入 DyberPet 主题素材 zip（自动转换为 APNG 动画角色）。
+<img src="assets/screenshots/desktop-app.jpg" alt="Quota on the desktop" width="720"/>
 
-## 开发与测试
+*Desktop-layer floating panel — sits below normal windows, visible when you view the desktop.*
+
+<img src="assets/screenshots/panel.png" alt="Quota panel" width="460"/>
+
+---
+
+## Features
+
+- **Online quota for 30+ providers** — API key, cookie, browser-session (CDP) and custom JSON mappings, with multiple accounts and profiles. Sensitive fields live only in the Windows Credential Manager — never in config files or the frontend.
+- **Desktop panel** — a 460×612 desktop-layer floating window that behaves like a desktop widget: it stays below ordinary windows and is visible when you peek at the desktop. Draggable, pin-lockable position, and an ✕ button that quits the app entirely.
+- **Alerts** — desktop notifications (low-quota thresholds, quiet hours, recovery reminders) and Webhooks; platform announcements, peak/valley and usage forecasts.
+- **Local statistics** — aggregates logs from 16 CLI/desktop tools (Codex, Claude Code, Gemini CLI, Antigravity, Qwen Code, ZCode desktop/CLI, DeepSeek Harness, Qoder CN, CodeBuddy Code, Kimi, MiniMax, MiMo, TRAE, Doubao CLI, DeepCode) by day / project / model / minute, with paging and Excel export.
+- **Automatic updates** — installs new versions from GitHub Releases with SHA-256 verification.
+
+## Install
+
+Download the latest installer from the [Releases](https://github.com/luci-www/Quota/releases) page:
+
+- `Quota-Setup-v0.0.6-x64.exe` — Inno Setup installer for x64 Windows
+- `SHA256SUMS.txt` — checksums for the release assets
+
+The app checks for updates automatically (toggle in settings).
+
+## Build from source
+
+Prerequisites: [Rust](https://rustup.rs/), [Node.js](https://nodejs.org/) and [Inno Setup](https://jrsoftware.org/isinfo.php) (for the installer).
 
 ```powershell
-# 前端
+# frontend
+npm install
 npm run build
-npx playwright test
 
-# Rust 后端
+# Rust backend
 cd src-tauri
 cargo test --offline
-cargo tauri build --debug --no-bundle -- --locked   # 产物 src-tauri/target/debug/Quota.exe
+cargo tauri build --debug --no-bundle -- --locked   # artifact: src-tauri/target/debug/Quota.exe
 
-# 桌宠宿主（离线扩展包）
-dotnet build pet_host\Quota.Pet.csproj -c Release
-powershell -File scripts\build_pet_local.ps1      # 产出 build/pet-host/Quota-Pet-Host-win-x64.zip
+# installer
+npm run package
 ```
 
-## 数据与兼容
+Set `QUOTA_RELEASE_REPO=owner/name` at build time to point auto-update at your own GitHub Releases.
 
-- 数据目录：`%APPDATA%\Quota`（`quota.json` + `quota.db` 等）；首次启动会把旧版 `TokenSpider` 目录与 `tokenmeter-v2.json` 自动迁移读取。
-- 凭据命名空间：Windows 凭据管理器 `Quota/v1/{account}/{revision}/{field}`。
-- 自动更新：构建时设置 `QUOTA_RELEASE_REPO=owner/name` 指向 GitHub Releases；未配置时更新与在线角色下载不可用。
+## Data & compatibility
+
+- Data directory: `%APPDATA%\Quota` (`quota.json`, `monitor-v2.db`, …). First launch migrates legacy `TokenSpider` directories and `tokenmeter-v2.json` automatically.
+- Credential namespace: Windows Credential Manager `Quota/v1/{account}/{revision}/{field}`; legacy credential prefixes are read-compatible.
+- Auto-update: built with `QUOTA_RELEASE_REPO=owner/name` pointing to GitHub Releases; without it, the update check explains the configuration instead of failing silently.
+
+## Security
+
+- **Credential storage** — API keys and cookies are stored only in the Windows Credential Manager, never in config or the frontend. The Credential Manager isolates by user: it protects against other Windows users and disk backup leaks, **but any process running as the same user can still read them** (by design of Windows Credential Manager and DPAPI). It defends against "other people / backups", not against hostile software on your own machine — don't run untrusted software on this machine.
+- **Browser-session cookies** — login cookies used for CDP identity lookup are stored in the account profile directory under `%APPDATA%\Quota`, encrypted at rest with Windows DPAPI since v0.0.6 (decryptable by this user only), with a session renewal cap of **30 days**, after which re-authorization is required.
+- **Webhook** — URLs are restricted to public http/https addresses; loopback, private ranges (10/8, 172.16/12, 192.168/16, …), link-local and reserved addresses are refused, preventing alerting requests with credential headers from being sent to internal services.
+
+## License
+
+Quota merges two upstream lines: the MIT-licensed **TokenMeter v2.0.3** as the desktop shell and local-statistics base, plus the multi-provider quota capabilities of **QuotaPanel (Apache-2.0)**. Attribution and licenses live in [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
