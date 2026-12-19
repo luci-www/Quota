@@ -213,13 +213,6 @@ pub struct Prefs {
 }
 impl Default for Prefs {
     fn default() -> Self {
-        let home = dirs::home_dir().unwrap_or_default();
-        let root = |var: &str, default: &str| {
-            std::env::var_os(var)
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(default))
-        };
         Self {
             active: String::new(),
             theme: "dark".into(),
@@ -271,14 +264,47 @@ impl Default for Prefs {
             webhook_threshold: "warning".into(),
             webhook_content_type: "application/json".into(),
             webhook_body: String::new(),
-            roots: BTreeMap::from([
-                ("codex".into(), root("CODEX_HOME", ".codex")),
-                ("claude".into(), root("CLAUDE_CONFIG_DIR", ".claude")),
-                ("zcode".into(), home.join(".zcode")),
-                ("antigravity".into(), home.join(".gemini")),
-            ]),
+            roots: default_roots(),
         }
     }
+}
+
+/// M3：本机 CLI / 桌面端日志目录默认表（16 家 + Cursor 归属旧 provider）。
+/// 用户可在设置里改路径；加载旧配置时只补缺失 key，不覆盖用户已改的路径。
+pub fn default_roots() -> BTreeMap<String, PathBuf> {
+    let home = dirs::home_dir().unwrap_or_default();
+    let root = |var: &str, default: &str| {
+        std::env::var_os(var)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(default))
+    };
+    let dubao_cli = std::env::var_os("DOUBAO_CLI_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            dirs::data_local_dir()
+                .unwrap_or_else(|| home.join("AppData").join("Local"))
+                .join("doubao_cli")
+        });
+    BTreeMap::from([
+        ("codex".into(), root("CODEX_HOME", ".codex")),
+        ("claude".into(), root("CLAUDE_CONFIG_DIR", ".claude")),
+        // ZCode：桌面端（~/.zcode/v2，仅任务索引无用量账本）与 CLI（~/.zcode/cli/db/db.sqlite）分开、不重复。
+        ("zcode".into(), home.join(".zcode").join("v2")),
+        ("zcode-cli".into(), home.join(".zcode")),
+        ("antigravity".into(), home.join(".gemini")),
+        ("qwen".into(), root("QWEN_HOME", ".qwen")),
+        ("qoder-cn".into(), home.join(".qoder-cn")),
+        ("codebuddy".into(), home.join(".codebuddy")),
+        ("dsh".into(), home.join(".dsh")),
+        ("kimi".into(), home.join(".kimi")),
+        ("minimax".into(), home.join(".minimax")),
+        ("mimo".into(), home.join(".mimo")),
+        ("trae".into(), home.join(".trae-cn")),
+        ("doubao".into(), dubao_cli),
+        ("deepcode".into(), home.join(".deepcode")),
+    ])
 }
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -629,6 +655,18 @@ impl Store {
         // 旧的胶囊样式已移除，加载后映射到悬浮球，避免下次保存其他设置时校验失败。
         if config.prefs.floating == "pill" {
             config.prefs.floating = "ball".into();
+        }
+        // M3：补齐新增的本机 CLI 日志目录（只补缺失 key，不覆盖用户已改路径）。
+        // 旧版把 `zcode` 指向 `~/.zcode`（CLI 库）时迁移为 zcode-cli=原路径、zcode=桌面端 `~/.zcode/v2`。
+        let home_zcode = dirs::home_dir().unwrap_or_default().join(".zcode");
+        if config.prefs.roots.get("zcode") == Some(&home_zcode)
+            && !config.prefs.roots.contains_key("zcode-cli")
+        {
+            config.prefs.roots.insert("zcode-cli".into(), home_zcode.clone());
+            config.prefs.roots.insert("zcode".into(), home_zcode.join("v2"));
+        }
+        for (key, value) in default_roots() {
+            config.prefs.roots.entry(key).or_insert(value);
         }
         // 角色也可以在主桌宠右键菜单切换；重启时沿用宿主最后保存的选择。
         if let Some(first) = config.prefs.pets.first_mut() {

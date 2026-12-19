@@ -196,9 +196,39 @@ fn sqlite_zcode_only_completed() {
       INSERT INTO model_usage VALUES(1,'s','model',1700000000000,12,8,0,0,20,'completed'),(2,'s','model',1700000000000,11,2,0,0,13,'pending');").unwrap();
     drop(db);
     let mut source = Source::default();
-    database::read("zcode", &path, &mut source).unwrap();
+    // M3：CLI 扫描器 id 改为 zcode-cli（zcode 留给桌面端）。
+    database::read("zcode-cli", &path, &mut source).unwrap();
     assert_eq!(source.events.len(), 1);
+    assert_eq!(source.events["1"].provider, "zcode-cli");
     assert_eq!(source.events["1"].total, 20);
+    // 旧库没有耗时列：duration / first 留空。
+    assert_eq!((source.events["1"].duration, source.events["1"].first), (None, None));
+}
+#[test]
+fn sqlite_zcode_cli_reads_timing_when_columns_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE session(id,directory); INSERT INTO session VALUES('s','D:/work/demo');
+      CREATE TABLE model_usage(id,session_id,model_id,started_at,input_tokens,output_tokens,cache_read_input_tokens,cache_creation_input_tokens,computed_total_tokens,status,duration_ms,time_to_first_token_ms);
+      INSERT INTO model_usage VALUES(1,'s','GLM-5.3-Flash',1700000000000,28661,511,64,0,29172,'completed',21716,6630);").unwrap();
+    drop(db);
+    let mut source = Source::default();
+    database::read("zcode-cli", &path, &mut source).unwrap();
+    let row = &source.events["1"];
+    assert_eq!((row.duration, row.first), (Some(21716), Some(6630)));
+}
+#[test]
+fn sqlite_zcode_desktop_has_no_usage_ledger() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks-index.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE tasks(task_id TEXT, workspace_path TEXT, model TEXT); INSERT INTO tasks VALUES('t1','D:/p','m');").unwrap();
+    drop(db);
+    let mut source = Source::default();
+    database::read("zcode", &path, &mut source).unwrap();
+    assert!(source.events.is_empty());
+    assert_eq!(source.errors, 0);
 }
 #[test]
 fn sqlite_antigravity_reconstructs_cached_inputs() {

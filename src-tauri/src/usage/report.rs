@@ -241,8 +241,8 @@ fn summarize(scanner: &Scanner, filter: &Filter) -> Report {
     for (row, stamp, day) in filter.matching(scanner) {
         let cost = estimated_usd(row, &day);
         report.totals.add(row, cost);
-        // ZCode 的输入是否已含缓存没有统一口径，沿用旧统计页的命中率计算范围。
-        if row.provider != "zcode" && row.read <= row.input {
+        // ZCode（桌面端 / CLI）的输入是否已含缓存没有统一口径，沿用旧统计页的命中率计算范围。
+        if !matches!(row.provider.as_str(), "zcode" | "zcode-cli") && row.read <= row.input {
             report.eligible_input += row.input;
             report.eligible_read += row.read;
         }

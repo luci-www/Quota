@@ -13,6 +13,7 @@ use std::{
 use walkdir::WalkDir;
 
 mod database;
+mod extra;
 pub mod report;
 const MAX_LINE: u64 = 2 * 1024 * 1024;
 
@@ -196,6 +197,12 @@ impl Source {
     }
 
     fn record(&mut self, provider: &str, record: &Value) -> Option<()> {
+        if matches!(
+            provider,
+            "qwen" | "qoder-cn" | "codebuddy" | "kimi" | "minimax" | "mimo" | "trae" | "deepcode"
+        ) {
+            return extra::record(self, provider, record);
+        }
         let kind = text(&record["type"]);
         let p = &record["payload"];
         let parse_time = || {
@@ -349,8 +356,11 @@ impl Source {
     }
 
     fn read_file(&mut self, provider: &str, path: &Path) -> Result<(), ()> {
-        if matches!(provider, "zcode" | "antigravity") {
+        if matches!(provider, "zcode" | "zcode-cli" | "antigravity") {
             return database::read(provider, path, self);
+        }
+        if provider == "dsh" {
+            return extra::read_dsh(self, path);
         }
         let file = File::open(path).map_err(|_| ())?;
         if path.extension().is_some_and(|s| s == "json") {
@@ -459,11 +469,13 @@ impl Scanner {
             let folders: Vec<_> = match provider.as_str() {
                 "codex" => vec![root.join("sessions"), root.join("archived_sessions")],
                 "claude" => vec![root.join("projects")],
-                "zcode" => vec![if root.join("cli/db/db.sqlite").is_file() {
+                // M3：ZCode CLI（原 zcode 扫描器）与 ZCode 桌面端（无 token 账本，仅登记目录）分开。
+                "zcode-cli" => vec![if root.join("cli/db/db.sqlite").is_file() {
                     root.join("cli/db/db.sqlite")
                 } else {
                     root.join("db/db.sqlite")
                 }],
+                "zcode" => vec![root.join("tasks-index.sqlite")],
                 "gemini" => vec![root.join("tmp")],
                 "antigravity" => [
                     "antigravity",
@@ -473,6 +485,12 @@ impl Scanner {
                 ]
                 .map(|c| root.join(c).join("conversations"))
                 .to_vec(),
+                // M3 新增：Qwen Code 专用 usage 账本目录；DeepSeek Harness 的 dsh-usage 目录。
+                "qwen" => vec![root.join("usage")],
+                "dsh" => vec![root.join("dsh-usage")],
+                "qoder-cn" | "codebuddy" => vec![root.join("projects")],
+                // 无本机样例的 CLI（Kimi / MiniMax / MiMo / TRAE / 豆包 / Deep Code）：容错递归扫描 JSONL。
+                "kimi" | "minimax" | "mimo" | "trae" | "doubao" | "deepcode" => vec![root.clone()],
                 _ => continue,
             };
             for dir in folders {
@@ -482,6 +500,9 @@ impl Scanner {
                 let depth = match provider.as_str() {
                     "antigravity" => 1,
                     "gemini" => 4,
+                    "qwen" | "dsh" => 1,
+                    "qoder-cn" | "codebuddy" => 2,
+                    "zcode" | "zcode-cli" => 0,
                     _ => usize::MAX,
                 };
                 for item in WalkDir::new(&dir).max_depth(depth).follow_root_links(false) {
@@ -495,8 +516,9 @@ impl Scanner {
                     let path = entry.path();
                     let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("");
                     let valid = match provider.as_str() {
-                        "zcode" => extension == "sqlite",
+                        "zcode" | "zcode-cli" => extension == "sqlite",
                         "antigravity" => extension == "db",
+                        "dsh" => extension == "json",
                         "gemini" => {
                             path.strip_prefix(&dir)
                                 .ok()

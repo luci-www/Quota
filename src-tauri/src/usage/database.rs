@@ -23,6 +23,11 @@ pub(super) fn read(provider: &str, path: &Path, source: &mut Source) -> Result<(
     db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")
         .map_err(|_| ())?;
     if provider == "zcode" {
+        // M3：ZCode 桌面端 `~/.zcode/v2/tasks-index.sqlite` 实测只有任务索引（tasks / automations 等），
+        // 没有任何 token / usage 列，桌面端日志也无 token 字段；这里只验证可读，不伪造用量记录。
+        return desktop_zcode(&db).map_err(|_| ());
+    }
+    if provider == "zcode-cli" {
         zcode(&db, source)
     } else {
         antigravity(&db, source)
@@ -30,16 +35,40 @@ pub(super) fn read(provider: &str, path: &Path, source: &mut Source) -> Result<(
     .map_err(|_| ())
 }
 
+/// ZCode 桌面端任务索引库：仅作可读性探测（无用量账本）。
+fn desktop_zcode(db: &Connection) -> rusqlite::Result<()> {
+    let mut query = db.prepare("SELECT count(*) FROM tasks")?;
+    let _: i64 = query.query_row([], |r| r.get(0))?;
+    Ok(())
+}
+
 fn zcode(db: &Connection, source: &mut Source) -> rusqlite::Result<()> {
-    let mut query=db.prepare("SELECT CAST(m.id AS TEXT),s.directory,m.model_id,m.started_at,
-        m.input_tokens,m.output_tokens,m.cache_read_input_tokens,m.cache_creation_input_tokens,m.computed_total_tokens,CAST(s.id AS TEXT)
+    // M3：新版 CLI 库带 duration_ms / time_to_first_token_ms（可算耗时与首字延迟）；
+    // 旧版本缺列时退回原有查询。
+    let timing = db
+        .prepare("SELECT duration_ms, time_to_first_token_ms FROM model_usage LIMIT 0")
+        .is_ok();
+    let sql = if timing {
+        "SELECT CAST(m.id AS TEXT),s.directory,m.model_id,m.started_at,
+        m.input_tokens,m.output_tokens,m.cache_read_input_tokens,m.cache_creation_input_tokens,m.computed_total_tokens,CAST(s.id AS TEXT),
+        m.duration_ms,m.time_to_first_token_ms
         FROM model_usage m JOIN session s ON s.id=m.session_id
-        WHERE m.status='completed' AND m.computed_total_tokens>0")?;
+        WHERE m.status='completed' AND m.computed_total_tokens>0"
+    } else {
+        "SELECT CAST(m.id AS TEXT),s.directory,m.model_id,m.started_at,
+        m.input_tokens,m.output_tokens,m.cache_read_input_tokens,m.cache_creation_input_tokens,m.computed_total_tokens,CAST(s.id AS TEXT),
+        NULL,NULL
+        FROM model_usage m JOIN session s ON s.id=m.session_id
+        WHERE m.status='completed' AND m.computed_total_tokens>0"
+    };
+    let mut query = db.prepare(sql)?;
     let values = query.query_map([], |r| {
+        let duration: Option<i64> = r.get(10)?;
+        let first: Option<i64> = r.get(11)?;
         Ok((
             r.get::<_, String>(0)?,
             Row {
-                provider: "zcode".into(),
+                provider: "zcode-cli".into(),
                 session_tag: session_tag(&r.get::<_, String>(9)?),
                 project: project(&r.get::<_, Option<String>>(1)?.unwrap_or_default()),
                 model: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
@@ -49,6 +78,8 @@ fn zcode(db: &Connection, source: &mut Source) -> rusqlite::Result<()> {
                 read: r.get(6)?,
                 write: r.get(7)?,
                 total: r.get(8)?,
+                duration: duration.filter(|v| *v > 0),
+                first: first.filter(|v| *v >= 0),
                 ..Default::default()
             },
         ))
