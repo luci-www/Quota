@@ -7,14 +7,14 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { Check, Download, Minus, Plus, RefreshCw, Trash2 } from '@lucide/vue'
 import { notify, prefs, save } from '../state'
 import { update, checking, checkUpdates } from '../updates'
-import bailong from '../../assets/pet/bailong-portrait.png'
-import vpet from '../../assets/pet/vpet-preview.png'
-import whale from '../../assets/pet/whale-portrait.png'
+// Quota：按决策不内置任何角色动画素材，角色素材由使用者自行上传 zip 安装。
+// 角色列表中的图标统一用中性占位图，取代上游的角色预览图。
+import placeholder from '../../assets/pet/placeholder.svg'
 defineProps<{ pets: boolean }>()
 const roles = [
-  { key: 'vpet', name: '萝莉斯', icon: vpet },
-  { key: 'whale', name: '鲸鱼娘', icon: whale },
-  { key: 'bailong', name: '小龙娘', icon: bailong },
+  { key: 'vpet', name: '萝莉斯', icon: placeholder },
+  { key: 'whale', name: '鲸鱼娘', icon: placeholder },
+  { key: 'bailong', name: '小龙娘', icon: placeholder },
 ]
 const selected = ref(localStorage.getItem('tokenmeter.pet.default') || 'vpet')
 function selectRole(role: string) {
