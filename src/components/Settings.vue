@@ -40,6 +40,49 @@ const behavior: [Flag, string, string][] = [
 const floatingControls = computed(() =>
   prefs.value.floating === 'light_ring' ? behavior.filter(([key]) => key !== 'edge_hide') : behavior,
 )
+// Webhook 提醒（Quota M2-05）：开关 / 地址 / 阈值 / Content-Type / 自定义 JSON 模板 / 发送测试。
+const webhook = ref({
+  enabled: prefs.value.webhook_enabled ?? false,
+  url: prefs.value.webhook_url ?? '',
+  threshold: prefs.value.webhook_threshold ?? 'warning',
+  contentType: prefs.value.webhook_content_type ?? 'application/json',
+  body: prefs.value.webhook_body ?? '',
+})
+const webhookTesting = ref(false)
+const webhookResult = ref('')
+function toggleWebhook() {
+  webhook.value.enabled = !webhook.value.enabled
+  void saveWebhook()
+}
+function saveWebhook() {
+  return save({
+    webhook_enabled: webhook.value.enabled,
+    webhook_url: webhook.value.url.trim(),
+    webhook_threshold: webhook.value.threshold,
+    webhook_content_type: webhook.value.contentType,
+    webhook_body: webhook.value.body,
+  })
+}
+async function testWebhook() {
+  if (webhookTesting.value) return
+  webhookResult.value = ''
+  webhookTesting.value = true
+  try {
+    await invoke('quota_webhook_test', {
+      input: {
+        url: webhook.value.url.trim(),
+        threshold: webhook.value.threshold,
+        contentType: webhook.value.contentType,
+        body: webhook.value.body,
+      },
+    })
+    webhookResult.value = t('测试消息已发送')
+  } catch (e) {
+    webhookResult.value = String(e)
+  } finally {
+    webhookTesting.value = false
+  }
+}
 function changeLevel(event: Event) {
   const level = (event.target as HTMLInputElement).valueAsNumber
   if (material.value === 'basic')
@@ -648,6 +691,58 @@ async function remove(a: Account) {
                 />{{ t('至')
                 }}<input type="time" :value="prefs.quiet_end" @change="update('quiet_end', $event)" />
               </div>
+            </template>
+          </section>
+          <section class="card webhook-card">
+            <label class="entry"
+              ><span
+                ><h2>{{ t('Webhook 提醒') }}</h2>
+                <small>{{ t('扩展额度源的状态跃升（正常→警告 / 超额）达到阈值时，向指定地址 POST 一条提醒；失败下一轮自动重试。') }}</small></span
+              ><input
+                class="switch"
+                type="checkbox"
+                :checked="webhook.enabled"
+                @change="toggleWebhook"
+            /></label>
+            <template v-if="webhook.enabled">
+              <label
+                >{{ t('Webhook 地址')
+                }}<input
+                  v-model="webhook.url"
+                  placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
+                  spellcheck="false"
+                  @change="saveWebhook"
+              /></label>
+              <label
+                >{{ t('触发阈值')
+                }}<select v-model="webhook.threshold" @change="saveWebhook">
+                  <option value="warning">{{ t('警告及以上（≥80%）') }}</option>
+                  <option value="exceeded">{{ t('仅超额（≥100%）') }}</option>
+                </select></label
+              >
+              <label
+                >{{ t('Content-Type')
+                }}<select v-model="webhook.contentType" @change="saveWebhook">
+                  <option value="application/json">{{ t('JSON 模板') }}</option>
+                  <option value="text/plain">{{ t('纯文本消息') }}</option>
+                </select></label
+              >
+              <label v-if="webhook.contentType === 'application/json'"
+                >{{ t('自定义 JSON 模板（留空使用内置事件体）')
+                }}<textarea
+                  v-model="webhook.body"
+                  rows="4"
+                  spellcheck="false"
+                  :placeholder="'{&quot;msg_type&quot;:&quot;text&quot;,&quot;content&quot;:{&quot;text&quot;:&quot;{{account}}: {{window}} {{percent}}%&quot;}}'"
+                  @change="saveWebhook"
+                ></textarea>
+              </label>
+              <div class="row end">
+                <button type="button" class="outline" :disabled="webhookTesting" @click="testWebhook">
+                  {{ t(webhookTesting ? '发送中…' : '发送测试消息') }}
+                </button>
+              </div>
+              <p v-if="webhookResult" class="notice" role="status">{{ webhookResult }}</p>
             </template>
           </section>
           <section v-if="accounts.some((a) => a.provider === 'deepseek')" class="card">

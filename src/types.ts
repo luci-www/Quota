@@ -45,6 +45,11 @@ export interface Preferences {
   pets: string[]
   pet_show_ball: boolean
   roots: Record<string, string>
+  webhook_enabled?: boolean
+  webhook_url?: string
+  webhook_threshold?: string
+  webhook_content_type?: string
+  webhook_body?: string
 }
 export interface Account {
   id: string
@@ -78,6 +83,42 @@ export interface Reading {
   metrics: Record<string, number>
   warning: string
   quota_source?: string
+  status?: string
+  summary?: string
+  balances?: { label: string; value: string; muted: boolean }[]
+  stats?: { label: string; value: string; muted: boolean }[]
+}
+/** Quota 扩展 provider 目录项（来自后端 `quota_catalog` 命令，文本已中文化）。 */
+export interface CatalogField {
+  name: string
+  label: string
+  hint: string
+  secret: boolean
+  required: boolean
+  multiline: boolean
+}
+export interface CatalogProvider {
+  id: string
+  name: string
+  description: string
+  credential: 'api_key' | 'cookie' | 'browser_session' | 'custom' | 'local_login'
+  docs_url: string
+  key_optional: boolean
+  fields: CatalogField[]
+}
+/** 额度历史小时桶（后端 `quota_history` 命令返回）。 */
+export interface HistoryWindow {
+  key: string
+  label: string
+  percent: number
+  status: string
+  resetAt?: number | null
+}
+export interface HistoryPoint {
+  capturedAt: number
+  status: string
+  maxPercent: number
+  windows: HistoryWindow[]
 }
 export interface Status {
   revision: string

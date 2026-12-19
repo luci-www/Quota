@@ -4,7 +4,7 @@ import { computed, nextTick, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { open as pick } from '@tauri-apps/plugin-dialog'
 import { ChevronDown, ChevronRight, FolderOpen, Check, GripVertical } from '@lucide/vue'
-import type { Account } from '../types'
+import type { Account, CatalogProvider } from '../types'
 import { startReorder } from '../reorder'
 import {
   choose,
@@ -276,6 +276,9 @@ function cancel() {
 }
 function edit(account?: Account, id = '', add = false) {
   cancel()
+  quotaPage.value = false
+  quotaEditing.value = undefined
+  quotaAccount.value = undefined
   failure.value = ''
   adding.value = add
   current.value = account
@@ -342,6 +345,191 @@ async function submit() {
   }
 }
 const failure = ref('')
+// ===== Quota 扩展额度源（M2）：内置 provider 目录 + 浏览器登录窗口 + 自定义 JSON 映射 =====
+const catalog = ref<CatalogProvider[]>([])
+const quotaPage = ref(false)
+const quotaEditing = ref<CatalogProvider>()
+const quotaAccount = ref<Account>()
+const quotaFields = ref<Record<string, string>>({})
+const quotaTitle = ref('')
+const quotaFailure = ref('')
+const quotaSaving = ref(false)
+const quotaTesting = ref(false)
+const quotaVerified = ref(false)
+const quotaQuery = ref('')
+const browserState = ref<{ has_session: boolean; paused: boolean }>()
+const credentialLabel: Record<string, string> = {
+  api_key: 'API Key',
+  cookie: 'Cookie',
+  browser_session: '浏览器登录窗口',
+  custom: '自定义 JSON 映射',
+  local_login: '本机登录',
+}
+const customTemplate = `{
+  "name": "我的中转站",
+  "url": "https://example.com/api/usage",
+  "method": "GET",
+  "headers": { "Authorization": "Bearer {key}" },
+  "key": "",
+  "quota": { "path": "data.remaining", "type": "balance", "currency": "USD" },
+  "windows": [
+    { "key": "5h", "label": "5 小时", "total": "data.limit", "used": "data.used" }
+  ]
+}`
+async function loadCatalog() {
+  try {
+    catalog.value = await invoke<CatalogProvider[]>('quota_catalog')
+  } catch {
+    catalog.value = []
+  }
+}
+function openQuotaPage() {
+  cancelLogin()
+  failure.value = ''
+  quotaPage.value = true
+  quotaEditing.value = undefined
+  quotaAccount.value = undefined
+  quotaQuery.value = ''
+  page.value = 'connections'
+  void loadCatalog()
+}
+function closeQuotaPage() {
+  quotaPage.value = false
+  quotaEditing.value = undefined
+  quotaAccount.value = undefined
+  quotaFailure.value = ''
+  void invoke('configuration')
+    .then((next) => (config.value = next as typeof config.value))
+    .catch(() => {})
+}
+const quotaCatalog = computed(() => {
+  const words = quotaQuery.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  return catalog.value.filter((p) => {
+    const hay = [p.name, p.id, p.description].join(' ').toLowerCase()
+    return words.every((w) => hay.includes(w))
+  })
+})
+function quotaAccounts(id: string) {
+  return (config.value?.accounts || []).filter((a) => a.provider === id)
+}
+async function refreshBrowserState() {
+  if (!quotaAccount.value) {
+    browserState.value = undefined
+    return
+  }
+  try {
+    browserState.value = await invoke<{ has_session: boolean; paused: boolean }>('quota_browser_state', {
+      id: quotaAccount.value.id,
+    })
+  } catch {
+    browserState.value = undefined
+  }
+}
+function startQuota(p: CatalogProvider, a?: Account) {
+  cancelLogin()
+  quotaEditing.value = p
+  quotaAccount.value = a
+  quotaFields.value = { ...(a?.fields || {}) }
+  if (p.credential === 'custom' && !quotaFields.value.CONFIG) quotaFields.value.CONFIG = customTemplate
+  quotaTitle.value = a?.name || ''
+  quotaFailure.value = ''
+  quotaVerified.value = false
+  browserState.value = undefined
+  if (a && p.credential === 'browser_session') void refreshBrowserState()
+}
+function backToQuotaList() {
+  quotaEditing.value = undefined
+  quotaAccount.value = undefined
+  quotaFailure.value = ''
+  void loadCatalog()
+}
+function quotaFieldChanged() {
+  quotaVerified.value = false
+}
+async function quotaVerify() {
+  if (!quotaEditing.value || quotaTesting.value) return
+  quotaFailure.value = ''
+  quotaTesting.value = true
+  try {
+    await invoke('quota_test_connection', {
+      provider: quotaEditing.value.id,
+      accountId: quotaAccount.value?.id,
+      fields: quotaFields.value,
+    })
+    quotaVerified.value = true
+  } catch (e) {
+    quotaFailure.value = error(String(e)) === t('获取失败，请检查账户连接') ? String(e) : error(String(e))
+  } finally {
+    quotaTesting.value = false
+  }
+}
+async function quotaSave(keepOpen = false) {
+  if (!quotaEditing.value || quotaSaving.value) return
+  quotaFailure.value = ''
+  quotaSaving.value = true
+  const p = quotaEditing.value
+  const wasNew = !quotaAccount.value
+  try {
+    await invoke('save_connection', {
+      accountId: quotaAccount.value?.id,
+      provider: p.id,
+      name: quotaTitle.value || p.name,
+      pinned: true,
+      fields: quotaFields.value,
+    })
+    // 配置通过事件广播到达前端，轮询找到刚保存 / 更新后的账号。
+    let found: Account | undefined
+    for (let i = 0; i < 20 && !found; i++) {
+      found = (config.value?.accounts || []).find(
+        (a) =>
+          a.provider === p.id &&
+          (quotaAccount.value ? a.id === quotaAccount.value.id : (a.name || p.name) === (quotaTitle.value || p.name)),
+      )
+      if (!found) await new Promise((r) => setTimeout(r, 50))
+    }
+    if (found) quotaAccount.value = found
+    if (!keepOpen) {
+      backToQuotaList()
+      if (wasNew) page.value = 'overview'
+    }
+  } catch (e) {
+    quotaFailure.value = String(e)
+  } finally {
+    quotaSaving.value = false
+  }
+}
+async function quotaBrowserOpen() {
+  if (!quotaEditing.value) return
+  quotaFailure.value = ''
+  if (!quotaAccount.value) {
+    await quotaSave(true)
+    if (!quotaAccount.value) return
+  }
+  try {
+    await invoke('quota_browser_open', { id: quotaAccount.value.id })
+    await refreshBrowserState()
+  } catch (e) {
+    quotaFailure.value = error(String(e))
+  }
+}
+async function quotaBrowserComplete() {
+  if (!quotaAccount.value) return
+  try {
+    await invoke('quota_browser_complete', { id: quotaAccount.value.id })
+    await refreshBrowserState()
+    quotaVerified.value = true
+  } catch (e) {
+    quotaFailure.value = String(e)
+  }
+}
+async function quotaRemove(a: Account) {
+  try {
+    await invoke('remove_connection', { id: a.id })
+    if (quotaAccount.value?.id === a.id) quotaAccount.value = undefined
+  } catch (e) {
+    quotaFailure.value = String(e)
+  }
+}
 async function remove() {
   try {
     await invoke('remove_connection', { id: removing.value!.id })
@@ -353,13 +541,130 @@ async function remove() {
 defineExpose({ open, edit, visible, cancel, close })
 </script>
 <template>
-  <form v-if="page === 'connections'" class="settings-page connection" @submit.prevent="submit">
+  <!-- Quota 扩展额度源（M2）：26 家内置 provider -->
+  <form v-if="page === 'connections' && quotaPage && !quotaEditing" class="settings-page connection quota-page" @submit.prevent>
+    <section class="card">
+      <div class="row source">
+        <button type="button" class="link" @click="closeQuotaPage">← {{ t('返回连接') }}</button>
+        <b class="push">{{ t('扩展额度源') }} · {{ catalog.length }}</b>
+      </div>
+      <p>{{ t('内置 QuotaPanel 的 29 家平台接口：API Key、控制台 Cookie、浏览器登录窗口与自定义 JSON 映射。凭据存入 Windows 凭据管理器。') }}</p>
+      <input v-model="quotaQuery" :placeholder="t('搜索平台名称或说明')" />
+    </section>
+    <section class="card quota-list">
+      <div v-for="p in quotaCatalog" :key="p.id" class="quota-row">
+        <div class="quota-info">
+          <strong>{{ p.name }}</strong>
+          <small class="muted">{{ credentialLabel[p.credential] || p.credential }}</small>
+          <p>{{ p.description }}</p>
+          <div v-if="quotaAccounts(p.id).length" class="quota-chips">
+            <span v-for="a in quotaAccounts(p.id)" :key="a.id" class="quota-chip">
+              <button type="button" class="link" @click="startQuota(p, a)">{{ a.name || p.name }} · {{ t('编辑') }}</button>
+              <button type="button" class="link danger-text" @click="quotaRemove(a)">{{ t('删除') }}</button>
+            </span>
+          </div>
+        </div>
+        <button type="button" class="outline" @click="startQuota(p)">{{ t('添加连接') }}</button>
+      </div>
+      <p v-if="!quotaCatalog.length">{{ t('没有找到匹配的平台') }}</p>
+    </section>
+  </form>
+  <form v-else-if="page === 'connections' && quotaPage && quotaEditing" class="settings-page connection quota-page" @submit.prevent="quotaSave(false)">
+    <section class="card">
+      <div class="row source">
+        <button type="button" class="link" @click="backToQuotaList">← {{ t('返回扩展列表') }}</button>
+        <b class="push">{{ quotaEditing.name }}</b>
+      </div>
+      <p>{{ quotaEditing.description }}</p>
+      <small class="muted">{{ credentialLabel[quotaEditing.credential] || quotaEditing.credential }}</small>
+    </section>
+    <section class="card account-fields">
+      <label>{{ t('显示名称') }}<input v-model="quotaTitle" :placeholder="quotaEditing.name" maxlength="80" /></label>
+      <template v-if="quotaEditing.credential === 'browser_session'">
+        <p>
+          {{
+            quotaAccount
+              ? browserState?.has_session
+                ? browserState.paused
+                  ? t('已暂停（等待验证）。点击“验证登录”恢复自动查询。')
+                  : t('已取得浏览器会话。可重新打开登录窗口或点击“验证登录”。')
+                : t('尚未取得会话。点击“打开登录窗口”，在独立浏览器窗口中登录后回到这里点“验证登录”。')
+              : t('先保存账号，再打开独立登录窗口完成登录或人机验证。登录态保存在独立浏览器档案中。')
+          }}
+        </p>
+        <div class="row">
+          <button type="button" class="action" :disabled="quotaSaving" @click="quotaBrowserOpen">
+            {{ t('打开登录窗口') }}
+          </button>
+          <button type="button" class="outline" :disabled="!quotaAccount" @click="quotaBrowserComplete">
+            {{ t('验证登录') }}
+          </button>
+          <button type="button" class="link" :disabled="!quotaAccount" @click="refreshBrowserState">
+            {{ t('刷新状态') }}
+          </button>
+        </div>
+      </template>
+      <template v-else>
+        <label v-for="f in quotaEditing.fields" :key="f.name" class="quota-field">
+          {{ f.label }}<span v-if="f.required" class="required">*</span>
+          <textarea
+            v-if="f.multiline"
+            v-model="quotaFields[f.name]"
+            rows="8"
+            spellcheck="false"
+            :disabled="quotaSaving"
+            :placeholder="f.hint"
+            @input="quotaFieldChanged"
+          ></textarea>
+          <input
+            v-else
+            v-model="quotaFields[f.name]"
+            :type="f.secret ? 'password' : 'text'"
+            autocomplete="off"
+            spellcheck="false"
+            :disabled="quotaSaving"
+            :placeholder="quotaAccount && f.secret ? t('留空不修改') : f.hint || f.label"
+            @input="quotaFieldChanged"
+          />
+          <small v-if="f.hint" class="muted">{{ f.hint }}</small>
+        </label>
+        <small v-if="quotaEditing.docs_url" class="muted">{{ t('官方用量页面') }}：{{ quotaEditing.docs_url }}</small>
+      </template>
+    </section>
+    <p class="notice" v-if="quotaFailure">{{ quotaFailure }}</p>
+    <div class="row controls">
+      <button
+        v-if="quotaEditing.credential !== 'browser_session'"
+        type="button"
+        class="action"
+        :disabled="quotaSaving || quotaTesting"
+        @click="quotaVerify"
+      >
+        {{ t(quotaVerified ? '验证通过' : '测试连接') }}
+      </button>
+      <button v-if="quotaEditing.credential !== 'browser_session'" class="action" :disabled="quotaSaving || quotaTesting">
+        {{ t('保存并连接') }}
+      </button>
+      <button v-else-if="!quotaAccount" type="button" class="action" :disabled="quotaSaving" @click="quotaSave(true)">
+        {{ t('保存账号') }}
+      </button>
+    </div>
+  </form>
+  <form v-else-if="page === 'connections'" class="settings-page connection" @submit.prevent="submit">
     <section class="card">
       <div class="row source">
         <label>{{ t('数据来源') }}</label>
         <button type="button" class="outline" :disabled="!!current?.profile" @click="open">
           <img class="logo" :class="provider" :src="icon(provider)" alt="" />{{ nameFor(provider)
           }}<ChevronDown class="push" />
+        </button>
+        <button
+          type="button"
+          class="outline quota-entry"
+          :title="t('扩展额度源')"
+          @click="openQuotaPage"
+        >
+          {{ t('更多平台') }}
         </button>
         <button
           type="button"
@@ -739,5 +1044,66 @@ defineExpose({ open, edit, visible, cancel, close })
 }
 .down {
   transform: rotate(90deg);
+}
+.quota-page {
+  overflow: auto;
+}
+.quota-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--stroke);
+}
+.quota-row:last-child {
+  border-bottom: none;
+}
+.quota-info {
+  flex: 1;
+  min-width: 0;
+}
+.quota-info p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.quota-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.quota-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--control);
+  font-size: 12px;
+}
+.danger-text {
+  color: var(--danger, #e5484d);
+}
+.quota-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.quota-field textarea {
+  width: 100%;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  resize: vertical;
+}
+.required {
+  color: var(--danger, #e5484d);
+  margin-left: 2px;
+}
+.muted {
+  color: var(--muted);
+}
+.quota-entry {
+  white-space: nowrap;
 }
 </style>

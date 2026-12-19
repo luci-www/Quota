@@ -41,6 +41,16 @@ const files: Record<string, string> = {
 export function icon(provider: string) {
   return logos['../assets/providers/' + (files[provider] || 'generic') + '.svg'] as string
 }
+export const quotaNames = ref<Record<string, string>>({})
+/** 拉取扩展额度源目录（仅用于显示名；后端不可用时静默忽略）。 */
+export async function loadQuotaCatalog() {
+  try {
+    const list = await invoke<{ id: string; name: string }[]>('quota_catalog')
+    quotaNames.value = Object.fromEntries(list.map((p) => [p.id, p.name]))
+  } catch {
+    /* e2e 或旧后端无此命令时保持空表 */
+  }
+}
 export const config = shallowRef<Config>()
 export const prefs = computed(() => config.value!.prefs)
 export const accounts = computed(() =>
@@ -131,6 +141,7 @@ export async function start() {
   await listen<Notices>('notices', (e) => (notices.value = e.payload))
   notices.value = await invoke<Notices>('notices')
   config.value = await invoke<Config>('configuration')
+  void loadQuotaCatalog()
   readings.value = { ...(await invoke<Record<string, Status>>('snapshots')), ...readings.value }
   const media = matchMedia('(prefers-color-scheme: dark)')
   const osDark = ref(media.matches)
@@ -191,7 +202,7 @@ export function option(
   )
 }
 export function name(a: Account) {
-  return a.name || t(providers[a.provider])
+  return a.name || t(providers[a.provider] || quotaNames.value[a.provider] || a.provider)
 }
 export function compact(n: number) {
   if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B'
@@ -338,7 +349,9 @@ export function shortName(a: Account) {
   return (
     a.name ||
     ({ claude: 'Claude', mimo: 'MiMo' } as Record<string, string>)[a.provider] ||
-    providers[a.provider]
+    providers[a.provider] ||
+    quotaNames.value[a.provider] ||
+    a.provider
   )
 }
 export function dayKey(offset = 0) {
