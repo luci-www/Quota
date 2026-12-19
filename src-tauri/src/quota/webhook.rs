@@ -56,13 +56,102 @@ pub fn normalize_options(mut o: AlertOptions) -> AlertOptions {
     o
 }
 
-/// 仅接受 http / https 且带主机名的地址。
+/// 仅接受 http / https 且带主机名的地址；拒绝回环、私网、链路本地与保留网段，
+/// 防止误配置把带凭据头的告警请求打到本机或内网服务（不做 DNS 解析，仅字面判断）。
 pub fn validate_webhook_url(raw: &str) -> Result<(), String> {
     let raw = raw.trim();
-    match reqwest::Url::parse(raw) {
-        Ok(url) if matches!(url.scheme(), "http" | "https") && url.host_str().map(|h| !h.is_empty()).unwrap_or(false) => Ok(()),
-        _ => Err(text("error.quota.alert.invalid-url")),
+    let url = match reqwest::Url::parse(raw) {
+        Ok(url)
+            if matches!(url.scheme(), "http" | "https")
+                && url.host_str().map(|h| !h.is_empty()).unwrap_or(false) =>
+        {
+            url
+        }
+        _ => return Err(text("error.quota.alert.invalid-url")),
+    };
+    let host = url.host_str().unwrap_or_default();
+    // 域名形式的本地 / 内网保留后缀：.local / .internal / .lan / .localhost / .home.arpa
+    for suffix in [".local", ".internal", ".lan", ".localhost", ".home.arpa"] {
+        let lower = host.to_ascii_lowercase();
+        if lower == suffix.trim_start_matches('.') || lower.ends_with(suffix) {
+            return Err(text("error.quota.alert.blocked-url"));
+        }
     }
+    // 字面 IPv4 / IPv6：拒绝回环（127/8、::1）、私网（10/8、172.16/12、192.168/16）、
+    // 链路本地（169.254/16、fe80::/10）、运营商 CGNAT（100.64/10）、保留（0/8 等）。
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        // 仅测试门控放行回环（MockServer 用 127.0.0.1 起本地服务），产品路径始终拒绝。
+        #[cfg(test)]
+        if ip.is_loopback() && test_allow_loopback() {
+            return Ok(());
+        }
+        if is_blocked_ipv4(ip) {
+            return Err(text("error.quota.alert.blocked-url"));
+        }
+    } else if host.contains(':') {
+        // host_str() 对 IPv6 返回带方括号形式（"[::1]"），先剥括号再解析。
+        let host6 = host.trim_start_matches('[').trim_end_matches(']');
+        if let Ok(ip) = host6.parse::<std::net::Ipv6Addr>() {
+            let seg = ip.segments();
+            let mapped_loopback = seg[..5] == [0, 0, 0, 0, 0]
+                && seg[5] == 0xffff
+                && is_blocked_ipv4(std::net::Ipv4Addr::new(
+                    (seg[6] >> 8) as u8,
+                    seg[6] as u8,
+                    (seg[7] >> 8) as u8,
+                    seg[7] as u8,
+                ));
+            #[cfg(test)]
+            let loopback = ip.is_loopback() || mapped_loopback;
+            #[cfg(test)]
+            if loopback && test_allow_loopback() {
+                return Ok(());
+            }
+            if ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+                || ip.is_multicast()
+                || (seg[0] & 0xffc0) == 0xfe80
+                || mapped_loopback
+            {
+                return Err(text("error.quota.alert.blocked-url"));
+            }
+        }
+    }
+    Ok(())
+}
+
+// 测试专用门控：libtest 每个测试跑在独立线程，thread_local 不会跨测试串扰。
+// 仅放行回环字面地址（127/8、::1、::ffff:127.0.0.1），私网 / 链路本地 / 保留网段照常拒绝。
+#[cfg(test)]
+thread_local! {
+    static ALLOW_LOOPBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn test_allow_loopback() -> bool {
+    ALLOW_LOOPBACK.with(|c| c.get())
+}
+
+#[cfg(test)]
+pub(crate) fn test_allow_loopback_set(allow: bool) {
+    ALLOW_LOOPBACK.with(|c| c.set(allow));
+}
+
+/// 字面 IPv4 网段判断（不做 DNS）。
+fn is_blocked_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    matches!(
+        (octets[0], octets[1], octets[2], octets[3]),
+        (0, _, _, _)                          // 0.0.0.0/8
+        | (10, _, _, _)                       // 10.0.0.0/8
+        | (127, _, _, _)                      // 127.0.0.0/8
+        | (169, 254, _, _)                    // 169.254.0.0/16
+        | (172, 16..=31, _, _)                // 172.16.0.0/12
+        | (192, 168, _, _)                    // 192.168.0.0/16
+        | (100, 64..=127, _, _) // 100.64.0.0/10
+    )
 }
 
 /// 只保留 `scheme://host`，非空 path 替换为 `/…`，query / fragment / 用户信息全部丢弃。
@@ -187,7 +276,11 @@ impl Alerter {
                 }
             }
         }
-        Self { path: state_path, state: Mutex::new(state), timeout: WEBHOOK_TIMEOUT }
+        Self {
+            path: state_path,
+            state: Mutex::new(state),
+            timeout: WEBHOOK_TIMEOUT,
+        }
     }
 
     fn save_locked(&self, state: &BTreeMap<String, AlertEntry>) {
@@ -195,7 +288,9 @@ impl Alerter {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let Ok(raw) = serde_json::to_vec_pretty(state) else { return };
+        let Ok(raw) = serde_json::to_vec_pretty(state) else {
+            return;
+        };
         let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
         if std::fs::write(&tmp, raw).is_ok() && std::fs::rename(&tmp, path).is_err() {
             let _ = std::fs::remove_file(&tmp);
@@ -203,7 +298,12 @@ impl Alerter {
     }
 
     /// 计算状态跃迁并推进基线；返回待发送事件。仅在 `enabled && url 非空` 时工作。
-    pub fn evaluate(&self, opts: &AlertOptions, snaps: &[Snapshot], now_secs: i64) -> Vec<AlertEvent> {
+    pub fn evaluate(
+        &self,
+        opts: &AlertOptions,
+        snaps: &[Snapshot],
+        now_secs: i64,
+    ) -> Vec<AlertEvent> {
         let opts = normalize_options(opts.clone());
         if !opts.enabled || opts.url.is_empty() {
             return Vec::new();
@@ -233,7 +333,10 @@ impl Alerter {
             }
             for win in &snap.windows {
                 let status = window_alert_status(win.status, win.used_percent);
-                let reset_text = win.reset_at.map(crate::quota::util::fmt_epoch_seconds).unwrap_or_default();
+                let reset_text = win
+                    .reset_at
+                    .map(crate::quota::util::fmt_epoch_seconds)
+                    .unwrap_or_default();
                 let key = format!("{}|{}|{}", snap.account_id, win.key, reset_text);
                 seen.insert(key.clone());
                 let prev = state.get(&key).cloned().unwrap_or_default();
@@ -241,7 +344,11 @@ impl Alerter {
                 if rank(&status) <= rank(&prev.status) {
                     continue;
                 }
-                let next = AlertEntry { status: status.clone(), reset_at: reset_text, updated_at: now_secs };
+                let next = AlertEntry {
+                    status: status.clone(),
+                    reset_at: reset_text,
+                    updated_at: now_secs,
+                };
                 state.insert(key.clone(), next.clone());
                 changed = true;
                 if rank(&status) >= threshold {
@@ -262,7 +369,11 @@ impl Alerter {
     }
 
     /// 计算事件并同步发送（调用方可在后台线程调用）。失败回滚基线，下一轮重试。
-    pub fn notify(&self, opts: &AlertOptions, snaps: &[Snapshot]) -> Vec<Result<AlertEvent, String>> {
+    pub fn notify(
+        &self,
+        opts: &AlertOptions,
+        snaps: &[Snapshot],
+    ) -> Vec<Result<AlertEvent, String>> {
         let opts = normalize_options(opts.clone());
         if !opts.enabled || opts.url.is_empty() {
             return Vec::new();
@@ -291,7 +402,9 @@ impl Alerter {
 
     fn rollback(&self, pending: &Pending) {
         let mut state = self.state.lock().unwrap();
-        let Some(cur) = state.get(&pending.key).cloned() else { return };
+        let Some(cur) = state.get(&pending.key).cloned() else {
+            return;
+        };
         if cur != pending.next {
             return;
         }
@@ -414,7 +527,12 @@ fn reset_text(win: &crate::quota::types::QuotaWindow) -> String {
     }
 }
 
-fn build_event(snap: &Snapshot, win: &crate::quota::types::QuotaWindow, status: &str, now_secs: i64) -> AlertEvent {
+fn build_event(
+    snap: &Snapshot,
+    win: &crate::quota::types::QuotaWindow,
+    status: &str,
+    now_secs: i64,
+) -> AlertEvent {
     let provider = snap.provider.clone();
     let mut account = snap.account_name.trim().to_string();
     if account.is_empty() {
@@ -427,7 +545,11 @@ fn build_event(snap: &Snapshot, win: &crate::quota::types::QuotaWindow, status: 
     if label.is_empty() {
         label = win.key.clone();
     }
-    let status_text = if status == "exceeded" { text("alert.status.exceeded") } else { text("alert.status.warning") };
+    let status_text = if status == "exceeded" {
+        text("alert.status.exceeded")
+    } else {
+        text("alert.status.warning")
+    };
     let percent = (win.used_percent * 10.0).round() / 10.0;
     AlertEvent {
         event: ALERT_EVENT.into(),
@@ -441,7 +563,12 @@ fn build_event(snap: &Snapshot, win: &crate::quota::types::QuotaWindow, status: 
         reset_at: reset_text(win),
         message: tr_args(
             "alert.message",
-            &[account, label, status_text, format_alert_percent(win.used_percent)],
+            &[
+                account,
+                label,
+                status_text,
+                format_alert_percent(win.used_percent),
+            ],
         ),
         timestamp: rfc3339(now_secs),
     }
@@ -471,40 +598,100 @@ mod tests {
     use std::sync::Arc;
 
     fn opts(url: &str) -> AlertOptions {
-        AlertOptions { enabled: true, url: url.into(), threshold: "warning".into(), content_type: "application/json".into(), body_template: String::new() }
+        AlertOptions {
+            enabled: true,
+            url: url.into(),
+            threshold: "warning".into(),
+            content_type: "application/json".into(),
+            body_template: String::new(),
+        }
     }
 
     fn snap(account: &str, windows: Vec<QuotaWindow>) -> Snapshot {
-        Snapshot { account_id: account.into(), provider: "openrouter".into(), account_name: String::new(), windows, ..Default::default() }
+        Snapshot {
+            account_id: account.into(),
+            provider: "openrouter".into(),
+            account_name: String::new(),
+            windows,
+            ..Default::default()
+        }
     }
 
     fn win(key: &str, percent: f64, status: WindowStatus, reset_at: Option<i64>) -> QuotaWindow {
-        QuotaWindow { key: key.into(), label: "5 小时".into(), used_percent: percent, status, reset_at, ..Default::default() }
+        QuotaWindow {
+            key: key.into(),
+            label: "5 小时".into(),
+            used_percent: percent,
+            status,
+            reset_at,
+            ..Default::default()
+        }
     }
 
     #[test]
     fn normalize_and_validate_options() {
-        let o = normalize_options(AlertOptions { threshold: " EXCEEDED ".into(), content_type: "text".into(), url: "  https://x  ".into(), ..Default::default() });
+        let o = normalize_options(AlertOptions {
+            threshold: " EXCEEDED ".into(),
+            content_type: "text".into(),
+            url: "  https://x  ".into(),
+            ..Default::default()
+        });
         assert_eq!(o.threshold, "exceeded");
         assert_eq!(o.content_type, "text/plain");
         assert_eq!(o.url, "https://x");
-        let o = normalize_options(AlertOptions { threshold: "bogus".into(), content_type: "bogus".into(), ..Default::default() });
+        let o = normalize_options(AlertOptions {
+            threshold: "bogus".into(),
+            content_type: "bogus".into(),
+            ..Default::default()
+        });
         assert_eq!(o.threshold, "warning");
         assert_eq!(o.content_type, "application/json");
         assert!(validate_webhook_url("https://hooks.slack.com/services/abc").is_ok());
-        assert!(validate_webhook_url("http://127.0.0.1:8080/x").is_ok());
+        assert!(validate_webhook_url("https://example.com/hook").is_ok());
+        // 回环 / 私网 / 链路本地的字面地址必须拒绝
+        for url in [
+            "http://127.0.0.1:8080/x",
+            "http://127.0.0.2/",
+            "http://localhost:9000/hook",
+            "http://[::1]:8080/x",
+            "http://10.0.0.1/hook",
+            "http://172.16.0.1/hook",
+            "http://192.168.1.1/hook",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://100.64.0.1/hook",
+            "http://0.0.0.0/x",
+            "https://foo.local/hook",
+            "http://foo.internal/h",
+        ] {
+            assert!(
+                validate_webhook_url(url).is_err(),
+                "expected blocked: {url}"
+            );
+        }
         assert!(validate_webhook_url("file:///etc/passwd").is_err());
         assert!(validate_webhook_url("not a url").is_err());
-        assert_eq!(validate_webhook_url("ftp://x").unwrap_err(), text("error.quota.alert.invalid-url"));
+        assert_eq!(
+            validate_webhook_url("ftp://x").unwrap_err(),
+            text("error.quota.alert.invalid-url")
+        );
     }
 
     #[test]
     fn redact_url_drops_token_paths_and_query() {
-        assert_eq!(redact_url("https://hooks.slack.com/services/T0/B0/secret"), "https://hooks.slack.com/…");
-        assert_eq!(redact_url("https://discord.com/api/webhooks/1/abc?wait=true"), "https://discord.com/…");
+        assert_eq!(
+            redact_url("https://hooks.slack.com/services/T0/B0/secret"),
+            "https://hooks.slack.com/…"
+        );
+        assert_eq!(
+            redact_url("https://discord.com/api/webhooks/1/abc?wait=true"),
+            "https://discord.com/…"
+        );
         assert_eq!(redact_url("https://example.com"), "https://example.com");
         assert_eq!(redact_url("https://example.com/"), "https://example.com");
-        assert_eq!(redact_url("https://user:pass@example.com/hook"), "https://example.com/…");
+        assert_eq!(
+            redact_url("https://user:pass@example.com/hook"),
+            "https://example.com/…"
+        );
         assert_eq!(redact_url("plain-text?token=1"), "plain-text");
         assert_eq!(redact_url("plain-text"), "plain-text");
     }
@@ -533,10 +720,18 @@ mod tests {
         assert_eq!(parsed["percent"], 85.25);
         assert_eq!(parsed["timestamp"], "2026-01-01T00:00:00Z");
 
-        let tpl = AlertOptions { body_template: "{account}|{provider}|{window}|{status}|{percent}|{resetAt}|{message}".into(), content_type: "text/plain".into(), ..opts("http://x") };
+        let tpl = AlertOptions {
+            body_template: "{account}|{provider}|{window}|{status}|{percent}|{resetAt}|{message}"
+                .into(),
+            content_type: "text/plain".into(),
+            ..opts("http://x")
+        };
         let (body, ct) = build_body(&tpl, &ev);
         assert_eq!(ct, "text/plain");
-        assert_eq!(String::from_utf8(body).unwrap(), "Work|openrouter|5 小时|warning|85.3|1767225600|msg");
+        assert_eq!(
+            String::from_utf8(body).unwrap(),
+            "Work|openrouter|5 小时|warning|85.3|1767225600|msg"
+        );
     }
 
     #[test]
@@ -545,30 +740,97 @@ mod tests {
         let t = 1_700_000_000;
         let o = opts("https://example.com/hook");
         // 首次 ok → 无事件
-        assert!(alerter.evaluate(&o, &[snap("a", vec![win("5h", 10.0, WindowStatus::Ok, Some(t + 100))])], t).is_empty());
+        assert!(alerter
+            .evaluate(
+                &o,
+                &[snap(
+                    "a",
+                    vec![win("5h", 10.0, WindowStatus::Ok, Some(t + 100))]
+                )],
+                t
+            )
+            .is_empty());
         // ok → warning 触发
-        let ev = alerter.evaluate(&o, &[snap("a", vec![win("5h", 85.0, WindowStatus::Warning, Some(t + 100))])], t + 1);
+        let ev = alerter.evaluate(
+            &o,
+            &[snap(
+                "a",
+                vec![win("5h", 85.0, WindowStatus::Warning, Some(t + 100))],
+            )],
+            t + 1,
+        );
         assert_eq!(ev.len(), 1);
         assert_eq!(ev[0].status, "warning");
         assert_eq!(ev[0].percent, 85.0);
         assert_eq!(ev[0].account_name, "openrouter");
         assert!(ev[0].message.contains("85"));
         // 保持 warning 不再发
-        assert!(alerter.evaluate(&o, &[snap("a", vec![win("5h", 86.0, WindowStatus::Warning, Some(t + 100))])], t + 2).is_empty());
+        assert!(alerter
+            .evaluate(
+                &o,
+                &[snap(
+                    "a",
+                    vec![win("5h", 86.0, WindowStatus::Warning, Some(t + 100))]
+                )],
+                t + 2
+            )
+            .is_empty());
         // warning → exceeded 触发
-        let ev = alerter.evaluate(&o, &[snap("a", vec![win("5h", 101.0, WindowStatus::Exceeded, Some(t + 100))])], t + 3);
+        let ev = alerter.evaluate(
+            &o,
+            &[snap(
+                "a",
+                vec![win("5h", 101.0, WindowStatus::Exceeded, Some(t + 100))],
+            )],
+            t + 3,
+        );
         assert_eq!(ev.len(), 1);
         assert_eq!(ev[0].status, "exceeded");
         // resetAt 变化视为新周期：再次 ok → warning 触发
-        assert!(alerter.evaluate(&o, &[snap("a", vec![win("5h", 5.0, WindowStatus::Ok, Some(t + 500))])], t + 4).is_empty());
-        let ev = alerter.evaluate(&o, &[snap("a", vec![win("5h", 81.0, WindowStatus::Warning, Some(t + 500))])], t + 5);
+        assert!(alerter
+            .evaluate(
+                &o,
+                &[snap(
+                    "a",
+                    vec![win("5h", 5.0, WindowStatus::Ok, Some(t + 500))]
+                )],
+                t + 4
+            )
+            .is_empty());
+        let ev = alerter.evaluate(
+            &o,
+            &[snap(
+                "a",
+                vec![win("5h", 81.0, WindowStatus::Warning, Some(t + 500))],
+            )],
+            t + 5,
+        );
         assert_eq!(ev.len(), 1);
 
         // 阈值 exceeded：ok→warning 不发，但基线已推进
-        let strict = AlertOptions { threshold: "exceeded".into(), ..o.clone() };
+        let strict = AlertOptions {
+            threshold: "exceeded".into(),
+            ..o.clone()
+        };
         let alerter2 = Alerter::new(None);
-        assert!(alerter2.evaluate(&strict, &[snap("a", vec![win("5h", 85.0, WindowStatus::Warning, Some(t + 100))])], t).is_empty());
-        let ev = alerter2.evaluate(&strict, &[snap("a", vec![win("5h", 100.0, WindowStatus::Exceeded, Some(t + 100))])], t + 1);
+        assert!(alerter2
+            .evaluate(
+                &strict,
+                &[snap(
+                    "a",
+                    vec![win("5h", 85.0, WindowStatus::Warning, Some(t + 100))]
+                )],
+                t
+            )
+            .is_empty());
+        let ev = alerter2.evaluate(
+            &strict,
+            &[snap(
+                "a",
+                vec![win("5h", 100.0, WindowStatus::Exceeded, Some(t + 100))],
+            )],
+            t + 1,
+        );
         assert_eq!(ev.len(), 1);
         assert_eq!(ev[0].status, "exceeded");
     }
@@ -582,12 +844,38 @@ mod tests {
         stale.stale = true;
         assert!(alerter.evaluate(&o, &[stale], t).is_empty());
         let mut errored = snap("a", vec![win("5h", 90.0, WindowStatus::Warning, Some(t))]);
-        errored.error = Some(crate::quota::types::ProviderError::new(crate::quota::types::ErrorCode::NetworkError));
+        errored.error = Some(crate::quota::types::ProviderError::new(
+            crate::quota::types::ErrorCode::NetworkError,
+        ));
         assert!(alerter.evaluate(&o, &[errored], t).is_empty());
-        let disabled = AlertOptions { enabled: false, ..o.clone() };
-        assert!(alerter.evaluate(&disabled, &[snap("a", vec![win("5h", 90.0, WindowStatus::Warning, Some(t))])], t).is_empty());
-        let no_url = AlertOptions { url: String::new(), ..o.clone() };
-        assert!(alerter.evaluate(&no_url, &[snap("a", vec![win("5h", 90.0, WindowStatus::Warning, Some(t))])], t).is_empty());
+        let disabled = AlertOptions {
+            enabled: false,
+            ..o.clone()
+        };
+        assert!(alerter
+            .evaluate(
+                &disabled,
+                &[snap(
+                    "a",
+                    vec![win("5h", 90.0, WindowStatus::Warning, Some(t))]
+                )],
+                t
+            )
+            .is_empty());
+        let no_url = AlertOptions {
+            url: String::new(),
+            ..o.clone()
+        };
+        assert!(alerter
+            .evaluate(
+                &no_url,
+                &[snap(
+                    "a",
+                    vec![win("5h", 90.0, WindowStatus::Warning, Some(t))]
+                )],
+                t
+            )
+            .is_empty());
     }
 
     #[test]
@@ -598,14 +886,42 @@ mod tests {
         let t = 1_700_000_000;
         {
             let alerter = Alerter::new(Some(path.clone()));
-            assert_eq!(alerter.evaluate(&o, &[snap("a", vec![win("5h", 85.0, WindowStatus::Warning, Some(t))])], t).len(), 1);
+            assert_eq!(
+                alerter
+                    .evaluate(
+                        &o,
+                        &[snap(
+                            "a",
+                            vec![win("5h", 85.0, WindowStatus::Warning, Some(t))]
+                        )],
+                        t
+                    )
+                    .len(),
+                1
+            );
         }
         // 重建后同状态不再触发
         {
             let alerter = Alerter::new(Some(path.clone()));
-            assert!(alerter.evaluate(&o, &[snap("a", vec![win("5h", 85.0, WindowStatus::Warning, Some(t))])], t + 10).is_empty());
+            assert!(alerter
+                .evaluate(
+                    &o,
+                    &[snap(
+                        "a",
+                        vec![win("5h", 85.0, WindowStatus::Warning, Some(t))]
+                    )],
+                    t + 10
+                )
+                .is_empty());
             // 30 天后旧条目被清理
-            let _ = alerter.evaluate(&o, &[snap("b", vec![win("w", 85.0, WindowStatus::Warning, Some(t))])], t + STATE_TTL_SECS + 1);
+            let _ = alerter.evaluate(
+                &o,
+                &[snap(
+                    "b",
+                    vec![win("w", 85.0, WindowStatus::Warning, Some(t))],
+                )],
+                t + STATE_TTL_SECS + 1,
+            );
         }
         let raw = std::fs::read_to_string(&path).unwrap();
         let state: BTreeMap<String, AlertEntry> = serde_json::from_str(&raw).unwrap();
@@ -615,6 +931,7 @@ mod tests {
 
     #[test]
     fn send_success_failure_rollback_and_retry() {
+        test_allow_loopback_set(true);
         let server = MockServer::start(vec![
             ("/ok", MockResponse::with_status(204, "")),
             ("/fail", MockResponse::with_status(500, "secret echo body")),
@@ -648,6 +965,7 @@ mod tests {
 
     #[test]
     fn send_test_does_not_touch_baseline_and_rejects_bad_url() {
+        test_allow_loopback_set(true);
         let server = MockServer::start(vec![("/hook", MockResponse::with_status(200, "ok"))]);
         let url = format!("{}/hook", server.base_url());
         let alerter = Alerter::new(None);
@@ -656,12 +974,19 @@ mod tests {
         assert!(body.contains("\"provider\":\"test\""));
         assert!(body.contains("\"percent\":80"));
         assert!(body.contains(text("alert.test.message").as_str()));
-        assert_eq!(alerter.send_test(&opts("")).unwrap_err(), text("error.quota.alert.url-required"));
-        assert_eq!(alerter.send_test(&opts("ftp://x")).unwrap_err(), text("error.quota.alert.invalid-url"));
+        assert_eq!(
+            alerter.send_test(&opts("")).unwrap_err(),
+            text("error.quota.alert.url-required")
+        );
+        assert_eq!(
+            alerter.send_test(&opts("ftp://x")).unwrap_err(),
+            text("error.quota.alert.invalid-url")
+        );
     }
 
     #[test]
     fn network_error_hides_webhook_path_token() {
+        test_allow_loopback_set(true);
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         drop(listener);

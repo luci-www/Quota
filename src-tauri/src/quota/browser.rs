@@ -3,7 +3,7 @@
 //! - 只检测本机已安装的 Chrome / Edge（不安装）；可用环境变量 `QUOTA_BROWSER_EXE` 覆盖（测试 / 便携版）；
 //! - `open` 启动可见窗口（`--app={url}`）供用户登录 / 人机验证，并后台观察登录完成；
 //! - `run` 优先复用已打开的可见窗口，否则拉起无头实例（`--headless=new`），注入已保存 Cookie 执行页面脚本；
-//! - 会话级 Cookie 续期为 400 天持久化，进程退出后无头查询仍保持登录态；
+//! - 会话级 Cookie 以 Windows DPAPI 加密持久化（仅本用户可解密），续期为 30 天；
 //! - 命中 Cloudflare 人机验证（`HUMAN_VERIFICATION_REQUIRED`）或登录失效（`AUTH_EXPIRED`）时调用方应
 //!   `suspend(account, 30 分钟)` / `invalidate(account)`，期间 `has_session` 返回 false 以跳过自动查询。
 
@@ -18,9 +18,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tungstenite::Message;
 
+#[cfg(windows)]
+use windows_sys::Win32::Foundation::{LocalFree, HLOCAL};
+#[cfg(windows)]
+use windows_sys::Win32::Security::Cryptography::{
+    CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+};
+
 pub const PROFILE_COOKIE_FILE: &str = ".quotapanel-cookies.json";
 pub const PROFILE_COOKIE_EXTEND_FILE: &str = ".quotapanel-cookies-extended.json";
-pub const COOKIE_LIFETIME: Duration = Duration::from_secs(400 * 24 * 3600);
+pub const COOKIE_LIFETIME: Duration = Duration::from_secs(30 * 24 * 3600);
 pub const PAUSE_AFTER_CHALLENGE: Duration = Duration::from_secs(30 * 60);
 pub const CHALLENGE_WAIT_HEADLESS: Duration = Duration::from_secs(6);
 pub const CHALLENGE_WAIT_VISIBLE: Duration = Duration::from_secs(60);
@@ -40,9 +47,21 @@ pub fn parse_page_state(raw: &str) -> Option<PageState> {
     let v: Value = serde_json::from_str(raw).ok()?;
     Some(PageState {
         challenge: v.get("challenge").and_then(Value::as_bool).unwrap_or(false),
-        title: v.get("title").and_then(Value::as_str).unwrap_or_default().to_string(),
-        href: v.get("href").and_then(Value::as_str).unwrap_or_default().to_string(),
-        ready: v.get("ready").and_then(Value::as_str).unwrap_or_default().to_string(),
+        title: v
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        href: v
+            .get("href")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        ready: v
+            .get("ready")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
     })
 }
 
@@ -53,7 +72,9 @@ pub fn is_transient_cdp_error(message: &str) -> bool {
 // ---------- 浏览器可执行文件探测 ----------
 
 fn env_non_empty(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name).map(PathBuf::from).filter(|p| !p.as_os_str().is_empty() && p.is_file())
+    std::env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty() && p.is_file())
 }
 
 /// 本机 Chrome / Edge 探测（不安装）。顺序：环境变量覆盖 → Chrome → Edge（含 x86 / LocalAppData）。
@@ -65,17 +86,47 @@ pub fn browser_executable() -> Result<PathBuf, ProviderError> {
     }
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(pf) = std::env::var_os("PROGRAMFILES") {
-        candidates.push(Path::new(&pf).join("Google").join("Chrome").join("Application").join("chrome.exe"));
+        candidates.push(
+            Path::new(&pf)
+                .join("Google")
+                .join("Chrome")
+                .join("Application")
+                .join("chrome.exe"),
+        );
     }
     if let Some(pf86) = std::env::var_os("PROGRAMFILES(X86)") {
-        candidates.push(Path::new(&pf86).join("Google").join("Chrome").join("Application").join("chrome.exe"));
-        candidates.push(Path::new(&pf86).join("Microsoft").join("Edge").join("Application").join("msedge.exe"));
+        candidates.push(
+            Path::new(&pf86)
+                .join("Google")
+                .join("Chrome")
+                .join("Application")
+                .join("chrome.exe"),
+        );
+        candidates.push(
+            Path::new(&pf86)
+                .join("Microsoft")
+                .join("Edge")
+                .join("Application")
+                .join("msedge.exe"),
+        );
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        candidates.push(Path::new(&local).join("Google").join("Chrome").join("Application").join("chrome.exe"));
+        candidates.push(
+            Path::new(&local)
+                .join("Google")
+                .join("Chrome")
+                .join("Application")
+                .join("chrome.exe"),
+        );
     }
     if let Some(pf) = std::env::var_os("PROGRAMFILES") {
-        candidates.push(Path::new(&pf).join("Microsoft").join("Edge").join("Application").join("msedge.exe"));
+        candidates.push(
+            Path::new(&pf)
+                .join("Microsoft")
+                .join("Edge")
+                .join("Application")
+                .join("msedge.exe"),
+        );
     }
     for candidate in candidates {
         if candidate.is_file() {
@@ -92,7 +143,10 @@ pub fn browser_executable() -> Result<PathBuf, ProviderError> {
 /// 不执行浏览器进程。用于拼出与可见窗口一致的 UA，避免无头 UA 里的 `HeadlessChrome` 被 Cloudflare 判定。
 pub fn detect_browser_version(exe: &Path) -> Option<String> {
     let is_version = |name: &str| {
-        name.split('.').count() == 4 && name.split('.').all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+        name.split('.').count() == 4
+            && name
+                .split('.')
+                .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
     };
     for ancestor in exe.ancestors().skip(1).take(3) {
         if let Some(name) = ancestor.file_name().and_then(|n| n.to_str()) {
@@ -124,7 +178,11 @@ pub fn browser_user_agent(exe: &Path) -> Option<String> {
     let mut ua = format!(
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
     );
-    if exe.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase().contains("msedge")).unwrap_or(false) {
+    if exe
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase().contains("msedge"))
+        .unwrap_or(false)
+    {
         ua.push_str(&format!(" Edg/{version}"));
     }
     Some(ua)
@@ -137,36 +195,53 @@ pub fn profile_dir(root: &Path, account_id: &str) -> PathBuf {
 }
 
 fn clean_profile_locks(profile: &Path) {
-    for name in ["DevToolsActivePort", "SingletonLock", "SingletonCookie", "SingletonSocket"] {
+    for name in [
+        "DevToolsActivePort",
+        "SingletonLock",
+        "SingletonCookie",
+        "SingletonSocket",
+    ] {
         let _ = std::fs::remove_file(profile.join(name));
     }
 }
 
 pub fn load_profile_cookies(profile: &Path) -> Vec<Value> {
-    let Ok(raw) = std::fs::read_to_string(profile.join(PROFILE_COOKIE_FILE)) else {
+    let Some(raw) = read_profile_blob(&profile.join(PROFILE_COOKIE_FILE)) else {
         return Vec::new();
     };
-    serde_json::from_str::<Vec<Value>>(&raw).unwrap_or_default()
+    serde_json::from_slice::<Vec<Value>>(&raw).unwrap_or_default()
 }
 
 fn load_extended_keys(profile: &Path) -> HashSet<String> {
-    std::fs::read_to_string(profile.join(PROFILE_COOKIE_EXTEND_FILE))
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+    read_profile_blob(&profile.join(PROFILE_COOKIE_EXTEND_FILE))
+        .and_then(|raw| serde_json::from_slice::<Vec<String>>(&raw).ok())
         .map(|keys| keys.into_iter().collect())
         .unwrap_or_default()
 }
 
 pub fn cookie_identity(cookie: &Value) -> String {
-    let name = cookie.get("name").and_then(Value::as_str).unwrap_or_default();
-    let domain = cookie.get("domain").and_then(Value::as_str).unwrap_or_default();
-    let path = cookie.get("path").and_then(Value::as_str).unwrap_or_default();
+    let name = cookie
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let domain = cookie
+        .get("domain")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let path = cookie
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     format!("{name}\u{0}{domain}\u{0}{path}")
 }
 
-/// 把会话级 Cookie（`expires <= 0` 或缺失）续成 `now + 400 天`，并保留之前续过的条目。
+/// 把会话级 Cookie（`expires <= 0` 或缺失）续成 `now + 30 天`，并保留之前续过的条目。
 /// 返回（续期后的 cookies，续期条目 key 列表）。
-pub fn extend_cookies(cookies: &[Value], extended: &HashSet<String>, now_secs: i64) -> (Vec<Value>, Vec<String>) {
+pub fn extend_cookies(
+    cookies: &[Value],
+    extended: &HashSet<String>,
+    now_secs: i64,
+) -> (Vec<Value>, Vec<String>) {
     let expiry = (now_secs + COOKIE_LIFETIME.as_secs() as i64) as f64;
     let mut out = Vec::new();
     let mut keys = Vec::new();
@@ -192,7 +267,11 @@ fn save_profile_cookies(profile: &Path, conn: &mut CdpConn) {
     let Ok(raw) = cdp_call(conn, 950, "Network.getAllCookies", json!({})) else {
         return;
     };
-    let Some(cookies) = raw.get("result").and_then(|r| r.get("cookies")).and_then(Value::as_array) else {
+    let Some(cookies) = raw
+        .get("result")
+        .and_then(|r| r.get("cookies"))
+        .and_then(Value::as_array)
+    else {
         return;
     };
     if cookies.is_empty() {
@@ -203,11 +282,128 @@ fn save_profile_cookies(profile: &Path, conn: &mut CdpConn) {
     let (out, keys) = extend_cookies(cookies, &extended, now_secs);
     let _ = std::fs::create_dir_all(profile);
     if let Ok(data) = serde_json::to_vec(&out) {
-        let _ = std::fs::write(profile.join(PROFILE_COOKIE_FILE), data);
+        let _ = write_profile_blob(profile.join(PROFILE_COOKIE_FILE), &data);
     }
     if let Ok(data) = serde_json::to_vec(&keys) {
-        let _ = std::fs::write(profile.join(PROFILE_COOKIE_EXTEND_FILE), data);
+        let _ = write_profile_blob(profile.join(PROFILE_COOKIE_EXTEND_FILE), &data);
     }
+}
+
+// ---------- DPAPI 加密持久化 ----------
+//
+// cookies / extended keys 这两个文件包含浏览器会话凭据（含 HttpOnly cookie），
+// 明文落盘等于把登录态暴露给同用户任意进程与备份副本。这里用 Windows DPAPI
+// （CryptProtectData / CryptUnprotectData，当前用户 + 本机作用域）加密后落盘：
+// - 其他 Windows 用户、磁盘备份、旁路读取都拿不到明文；
+// - 同用户、同机的合法进程仍可解密（DPAPI 设计使然，非绝对安全）。
+// - 非 Windows（测试环境）回退明文读写，保证测试与可移植。
+// - 若文件为旧版明文（无魔数头）则以明文读入并自动完成一次加密迁移。
+
+const PROFILE_BLOB_MAGIC: &[u8; 8] = b"QP1COOK1";
+
+/// 加密并写盘；非 Windows 直接写明文。
+fn write_profile_blob(path: PathBuf, plain: &[u8]) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        if let Ok(blob) = dpapi_encrypt(plain) {
+            return std::fs::write(path, blob);
+        }
+    }
+    std::fs::write(path, plain)
+}
+
+/// 读盘并解密；旧版明文（无魔数）自动迁移为加密格式。失败返回 None。
+fn read_profile_blob(path: &Path) -> Option<Vec<u8>> {
+    let data = std::fs::read(path).ok()?;
+    if data.starts_with(PROFILE_BLOB_MAGIC) {
+        let cipher = data.get(PROFILE_BLOB_MAGIC.len()..)?.to_vec();
+        #[cfg(windows)]
+        {
+            return dpapi_decrypt(&cipher);
+        }
+        #[cfg(not(windows))]
+        {
+            return Some(cipher);
+        }
+    }
+    // 旧版明文：非 Windows 或解密不可用时直接返回原文；Windows 上顺便迁移为加密格式。
+    #[cfg(windows)]
+    {
+        let _ = write_profile_blob(path.to_path_buf(), &data);
+    }
+    Some(data)
+}
+
+/// DPAPI 加密：魔数(8) + CryptProtectData 输出。当前用户作用域，禁止 UI 提示。
+#[cfg(windows)]
+fn dpapi_encrypt(plain: &[u8]) -> Result<Vec<u8>, ()> {
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: plain.len().try_into().map_err(|_| ())?,
+        pbData: plain.as_ptr() as *mut u8,
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
+    let ok = unsafe {
+        CryptProtectData(
+            &in_blob,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        )
+    };
+    if ok == 0 {
+        return Err(());
+    }
+    if out_blob.pbData.is_null() || out_blob.cbData == 0 {
+        return Err(());
+    }
+    let cipher =
+        unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize) }.to_vec();
+    unsafe {
+        LocalFree(out_blob.pbData as HLOCAL);
+    }
+    let mut out = Vec::with_capacity(PROFILE_BLOB_MAGIC.len() + cipher.len());
+    out.extend_from_slice(PROFILE_BLOB_MAGIC);
+    out.extend_from_slice(&cipher);
+    Ok(out)
+}
+
+/// DPAPI 解密：剥离魔数并调用 CryptUnprotectData。
+#[cfg(windows)]
+fn dpapi_decrypt(cipher: &[u8]) -> Option<Vec<u8>> {
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: cipher.len().try_into().ok()?,
+        pbData: cipher.as_ptr() as *mut u8,
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
+    let ok = unsafe {
+        CryptUnprotectData(
+            &in_blob,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        )
+    };
+    if ok == 0 || out_blob.pbData.is_null() || out_blob.cbData == 0 {
+        return None;
+    }
+    let plain =
+        unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize) }.to_vec();
+    unsafe {
+        LocalFree(out_blob.pbData as HLOCAL);
+    }
+    Some(plain)
 }
 
 // ---------- CDP 连接 ----------
@@ -218,31 +414,50 @@ struct CdpConn {
 
 impl CdpConn {
     fn connect(ws_url: &str) -> Result<Self, ProviderError> {
-        let parsed = reqwest::Url::parse(ws_url).map_err(|_| ProviderError::new(ErrorCode::BrowserUnavailable))?;
+        let parsed = reqwest::Url::parse(ws_url)
+            .map_err(|_| ProviderError::new(ErrorCode::BrowserUnavailable))?;
         let host = parsed.host_str().unwrap_or("127.0.0.1");
         let port = parsed.port().unwrap_or(80);
         let addr = format!("{host}:{port}");
-        let stream = std::net::TcpStream::connect(&addr).map_err(|_| ProviderError::with_detail(ErrorCode::BrowserUnavailable, crate::quota::i18n::text_args("error.browser.execution-failed", &[format!("connect {addr}")])))?;
+        let stream = std::net::TcpStream::connect(&addr).map_err(|_| {
+            ProviderError::with_detail(
+                ErrorCode::BrowserUnavailable,
+                crate::quota::i18n::text_args(
+                    "error.browser.execution-failed",
+                    &[format!("connect {addr}")],
+                ),
+            )
+        })?;
         let _ = stream.set_read_timeout(Some(CDP_IO_TIMEOUT));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
         let (ws, _) = tungstenite::client(ws_url, stream).map_err(|e| {
-            ProviderError::with_detail(ErrorCode::BrowserUnavailable, crate::quota::i18n::text_args("error.browser.execution-failed", &[format!("handshake: {e}")]))
+            ProviderError::with_detail(
+                ErrorCode::BrowserUnavailable,
+                crate::quota::i18n::text_args(
+                    "error.browser.execution-failed",
+                    &[format!("handshake: {e}")],
+                ),
+            )
         })?;
         Ok(Self { ws })
     }
 }
 
 /// 发出一条 CDP 命令并等待同 id 响应；忽略事件与非匹配 id；`error` 字段转成错误文本。
-fn cdp_call(conn: &mut CdpConn, id: u64, method: &str, params: Value) -> Result<Value, ProviderError> {
+fn cdp_call(
+    conn: &mut CdpConn,
+    id: u64,
+    method: &str,
+    params: Value,
+) -> Result<Value, ProviderError> {
     let request = json!({"id": id, "method": method, "params": params}).to_string();
-    conn.ws
-        .send(Message::Text(request.into()))
-        .map_err(|e| ProviderError::with_detail(ErrorCode::BrowserUnavailable, format!("{method}: {e}")))?;
+    conn.ws.send(Message::Text(request.into())).map_err(|e| {
+        ProviderError::with_detail(ErrorCode::BrowserUnavailable, format!("{method}: {e}"))
+    })?;
     loop {
-        let message = conn
-            .ws
-            .read()
-            .map_err(|e| ProviderError::with_detail(ErrorCode::BrowserUnavailable, format!("{method}: {e}")))?;
+        let message = conn.ws.read().map_err(|e| {
+            ProviderError::with_detail(ErrorCode::BrowserUnavailable, format!("{method}: {e}"))
+        })?;
         let text = match message {
             Message::Text(t) => t.as_str().to_string(),
             Message::Binary(_) => continue,
@@ -252,24 +467,40 @@ fn cdp_call(conn: &mut CdpConn, id: u64, method: &str, params: Value) -> Result<
             }
             Message::Pong(_) | Message::Frame(_) => continue,
             Message::Close(_) => {
-                return Err(ProviderError::with_detail(ErrorCode::BrowserUnavailable, format!("{method}: connection closed")));
+                return Err(ProviderError::with_detail(
+                    ErrorCode::BrowserUnavailable,
+                    format!("{method}: connection closed"),
+                ));
             }
         };
-        let Ok(value) = serde_json::from_str::<Value>(&text) else { continue };
+        let Ok(value) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
         if value.get("id").and_then(Value::as_u64) != Some(id) {
             continue;
         }
         if let Some(error) = value.get("error").filter(|e| !e.is_null()) {
             let code = error.get("code").and_then(Value::as_i64).unwrap_or(0);
-            let message = error.get("message").and_then(Value::as_str).unwrap_or("CDP error");
-            return Err(ProviderError::with_detail(ErrorCode::BrowserUnavailable, format!("{method}: {code} {message}")));
+            let message = error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("CDP error");
+            return Err(ProviderError::with_detail(
+                ErrorCode::BrowserUnavailable,
+                format!("{method}: {code} {message}"),
+            ));
         }
         return Ok(value);
     }
 }
 
 fn eval_page_state(conn: &mut CdpConn, id: u64) -> Result<PageState, ProviderError> {
-    let raw = cdp_call(conn, id, "Runtime.evaluate", json!({"expression": CHALLENGE_PROBE_JS, "returnByValue": true}))?;
+    let raw = cdp_call(
+        conn,
+        id,
+        "Runtime.evaluate",
+        json!({"expression": CHALLENGE_PROBE_JS, "returnByValue": true}),
+    )?;
     let value = raw
         .get("result")
         .and_then(|r| r.get("result"))
@@ -280,7 +511,12 @@ fn eval_page_state(conn: &mut CdpConn, id: u64) -> Result<PageState, ProviderErr
 }
 
 /// 等待页面稳定：连续两次地址前缀匹配且 `readyState == complete`。
-fn wait_page_ready(conn: &mut CdpConn, expected_prefix: &str, attempts: usize, interval: Duration) -> (bool, String) {
+fn wait_page_ready(
+    conn: &mut CdpConn,
+    expected_prefix: &str,
+    attempts: usize,
+    interval: Duration,
+) -> (bool, String) {
     let mut last = String::new();
     let mut stable = 0;
     for i in 0..attempts {
@@ -301,7 +537,11 @@ fn wait_page_ready(conn: &mut CdpConn, expected_prefix: &str, attempts: usize, i
 }
 
 /// 处理 Cloudflare 人机验证页；返回 Some(()) 表示确实停在验证页且已通过，Err 表示未通过。
-fn settle_challenge(headless: bool, conn: &mut CdpConn, limit_override: Option<Duration>) -> Result<bool, ProviderError> {
+fn settle_challenge(
+    headless: bool,
+    conn: &mut CdpConn,
+    limit_override: Option<Duration>,
+) -> Result<bool, ProviderError> {
     let state = match eval_page_state(conn, 90) {
         Ok(s) => s,
         Err(_) => return Ok(false),
@@ -309,7 +549,11 @@ fn settle_challenge(headless: bool, conn: &mut CdpConn, limit_override: Option<D
     if !state.challenge {
         return Ok(false);
     }
-    let limit = limit_override.unwrap_or(if headless { CHALLENGE_WAIT_HEADLESS } else { CHALLENGE_WAIT_VISIBLE });
+    let limit = limit_override.unwrap_or(if headless {
+        CHALLENGE_WAIT_HEADLESS
+    } else {
+        CHALLENGE_WAIT_VISIBLE
+    });
     let deadline = Instant::now() + limit;
     let mut id = 110u64;
     loop {
@@ -347,7 +591,12 @@ struct TargetInfo {
 
 fn read_devtools_port(profile: &Path) -> Option<u16> {
     let raw = std::fs::read_to_string(profile.join("DevToolsActivePort")).ok()?;
-    raw.lines().next()?.trim().parse::<u16>().ok().filter(|p| *p > 0)
+    raw.lines()
+        .next()?
+        .trim()
+        .parse::<u16>()
+        .ok()
+        .filter(|p| *p > 0)
 }
 
 fn fetch_page_target(port: u16) -> Result<TargetInfo, ProviderError> {
@@ -356,15 +605,24 @@ fn fetch_page_target(port: u16) -> Result<TargetInfo, ProviderError> {
     if !resp.is_success() {
         return Err(ProviderError::new(ErrorCode::BrowserUnavailable));
     }
-    let list: Vec<Value> = serde_json::from_str(&resp.body).map_err(|_| ProviderError::new(ErrorCode::BrowserUnavailable))?;
+    let list: Vec<Value> = serde_json::from_str(&resp.body)
+        .map_err(|_| ProviderError::new(ErrorCode::BrowserUnavailable))?;
     for item in list {
         let kind = item.get("type").and_then(Value::as_str).unwrap_or_default();
-        let Some(ws) = item.get("webSocketDebuggerUrl").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+        let Some(ws) = item
+            .get("webSocketDebuggerUrl")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        else {
             continue;
         };
         if kind == "page" {
             return Ok(TargetInfo {
-                url: item.get("url").and_then(Value::as_str).unwrap_or_default().to_string(),
+                url: item
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
                 ws_url: ws.to_string(),
                 port,
             });
@@ -382,7 +640,13 @@ fn launch_browser(exe: &Path, profile: &Path, args: &[String]) -> Result<Child, 
         .stderr(Stdio::null());
     creation_flags(&mut cmd);
     cmd.spawn().map_err(|e| {
-        ProviderError::with_detail(ErrorCode::BrowserUnavailable, format!("{}: {e}", text("error.browser.chrome-edge-not-found-install-browser")))
+        ProviderError::with_detail(
+            ErrorCode::BrowserUnavailable,
+            format!(
+                "{}: {e}",
+                text("error.browser.chrome-edge-not-found-install-browser")
+            ),
+        )
     })
 }
 
@@ -398,7 +662,10 @@ fn kill_profile_browsers(profile: &Path) {
     {
         let filter = format!("COMMANDLINE eq *--user-data-dir={} *", profile.display());
         let mut cmd = Command::new("taskkill");
-        cmd.args(["/F", "/FI", &filter]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        cmd.args(["/F", "/FI", &filter])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         creation_flags(&mut cmd);
         let _ = cmd.status();
     }
@@ -484,14 +751,18 @@ impl BrowserSession {
     /// 该账号是否有可复用的登录会话（有未过期 Cookie 且未被判失效 / 未被暂停）。
     pub fn has_session(&self, account_id: &str) -> bool {
         let now = chrono::Utc::now().timestamp();
-        let blocked = self.with_state(account_id, |s| s.auth_failed || s.pause_until.map(|t| now < t).unwrap_or(false));
+        let blocked = self.with_state(account_id, |s| {
+            s.auth_failed || s.pause_until.map(|t| now < t).unwrap_or(false)
+        });
         if blocked {
             return false;
         }
-        load_profile_cookies(&self.profile(account_id)).iter().any(|c| {
-            let expires = c.get("expires").and_then(Value::as_f64).unwrap_or(0.0);
-            expires <= 0.0 || expires as i64 > now
-        })
+        load_profile_cookies(&self.profile(account_id))
+            .iter()
+            .any(|c| {
+                let expires = c.get("expires").and_then(Value::as_f64).unwrap_or(0.0);
+                expires <= 0.0 || expires as i64 > now
+            })
     }
 
     /// 标记登录已被站点判定失效（自动查询跳过，直到重新登录或手动查询成功）。
@@ -511,7 +782,9 @@ impl BrowserSession {
     /// 是否处于暂停期（用于调度层决定是否跳过）。
     pub fn is_paused(&self, account_id: &str) -> bool {
         let now = chrono::Utc::now().timestamp();
-        self.with_state(account_id, |s| s.pause_until.map(|t| now < t).unwrap_or(false))
+        self.with_state(account_id, |s| {
+            s.pause_until.map(|t| now < t).unwrap_or(false)
+        })
     }
 
     fn stop_headless(&self, account_id: &str) {
@@ -564,14 +837,24 @@ impl BrowserSession {
         ))
     }
 
-    fn run_once(&self, account_id: &str, page_url: &str, script: &str) -> Result<String, ProviderError> {
+    fn run_once(
+        &self,
+        account_id: &str,
+        page_url: &str,
+        script: &str,
+    ) -> Result<String, ProviderError> {
         let profile = self.profile(account_id);
         let (target, _spawned_headless) = self.ensure_target(account_id)?;
         let mut conn = CdpConn::connect(&target.ws_url)?;
         let _ = cdp_call(&mut conn, 900, "Network.enable", json!({}));
         let cookies = load_profile_cookies(&profile);
         if !cookies.is_empty() {
-            let _ = cdp_call(&mut conn, 901, "Network.setCookies", json!({"cookies": cookies}));
+            let _ = cdp_call(
+                &mut conn,
+                901,
+                "Network.setCookies",
+                json!({"cookies": cookies}),
+            );
         }
         if !target.url.starts_with(page_url) {
             match cdp_call(&mut conn, 1, "Page.navigate", json!({"url": page_url})) {
@@ -580,19 +863,25 @@ impl BrowserSession {
                 Err(e) => return Err(e),
             }
         }
-        let wanted = reqwest::Url::parse(page_url).map_err(|_| ProviderError::new(ErrorCode::InvalidResponse))?;
+        let wanted = reqwest::Url::parse(page_url)
+            .map_err(|_| ProviderError::new(ErrorCode::InvalidResponse))?;
         let expected = format!(
             "{}://{}{}",
             wanted.scheme(),
-            wanted.host_str().map(|h| match wanted.port() {
-                Some(p) => format!("{h}:{p}"),
-                None => h.to_string(),
-            }).unwrap_or_default(),
+            wanted
+                .host_str()
+                .map(|h| match wanted.port() {
+                    Some(p) => format!("{h}:{p}"),
+                    None => h.to_string(),
+                })
+                .unwrap_or_default(),
             wanted.path()
         );
         let tunables = self.inner.tests.lock().unwrap().clone();
         let attempts = tunables.ready_attempts.unwrap_or(60);
-        let interval = tunables.ready_interval.unwrap_or(Duration::from_millis(300));
+        let interval = tunables
+            .ready_interval
+            .unwrap_or(Duration::from_millis(300));
         let (mut ready, mut last_state) = wait_page_ready(&mut conn, &expected, attempts, interval);
         let headless = self.state_snapshot(account_id).headless.is_some();
         let challenged = settle_challenge(headless, &mut conn, tunables.challenge_wait_headless)?;
@@ -615,9 +904,18 @@ impl BrowserSession {
             ));
         }
         save_profile_cookies(&profile, &mut conn);
-        let raw = cdp_call(&mut conn, 100, "Runtime.evaluate", json!({"expression": script, "awaitPromise": true, "returnByValue": true}))?;
+        let raw = cdp_call(
+            &mut conn,
+            100,
+            "Runtime.evaluate",
+            json!({"expression": script, "awaitPromise": true, "returnByValue": true}),
+        )?;
         let result = raw.get("result").cloned().unwrap_or(Value::Null);
-        if result.get("exceptionDetails").map(|v| !v.is_null()).unwrap_or(false) {
+        if result
+            .get("exceptionDetails")
+            .map(|v| !v.is_null())
+            .unwrap_or(false)
+        {
             return Err(ProviderError::with_detail(
                 ErrorCode::InvalidResponse,
                 text("error.browser.sign-state-page-query-failed-sign"),
@@ -683,9 +981,15 @@ impl BrowserRunner for BrowserSession {
                     }
                     continue;
                 };
-                let Ok(target) = fetch_page_target(port) else { continue };
-                let Ok(mut conn) = CdpConn::connect(&target.ws_url) else { continue };
-                let Ok(state) = eval_page_state(&mut conn, 7) else { continue };
+                let Ok(target) = fetch_page_target(port) else {
+                    continue;
+                };
+                let Ok(mut conn) = CdpConn::connect(&target.ws_url) else {
+                    continue;
+                };
+                let Ok(state) = eval_page_state(&mut conn, 7) else {
+                    continue;
+                };
                 if state.href.starts_with(&url_prefix) && !state.challenge {
                     save_profile_cookies(&profile, &mut conn);
                     let _ = &state;
@@ -767,8 +1071,12 @@ mod tests {
 
     #[test]
     fn transient_error_detection() {
-        assert!(is_transient_cdp_error("Runtime.evaluate: -32000 Execution context was destroyed"));
-        assert!(is_transient_cdp_error("Inspected target navigated or closed"));
+        assert!(is_transient_cdp_error(
+            "Runtime.evaluate: -32000 Execution context was destroyed"
+        ));
+        assert!(is_transient_cdp_error(
+            "Inspected target navigated or closed"
+        ));
         assert!(!is_transient_cdp_error("Network error"));
     }
 
@@ -784,7 +1092,8 @@ mod tests {
         assert_eq!(state.href, "https://x/p");
         assert_eq!(state.ready, "loading");
         assert!(parse_page_state("garbage").is_none());
-        let ok = parse_page_state(r#"{"challenge":false,"href":"https://x/","ready":"complete"}"#).unwrap();
+        let ok = parse_page_state(r#"{"challenge":false,"href":"https://x/","ready":"complete"}"#)
+            .unwrap();
         assert!(!ok.challenge);
         assert_eq!(ok.ready, "complete");
     }
@@ -808,11 +1117,64 @@ mod tests {
         assert!(sid.get("session").is_none());
         let ours = out.iter().find(|c| c["name"] == "ours").unwrap();
         assert_eq!(ours["expires"].as_f64(), Some(expected));
-        assert!(out.iter().all(|c| c["name"] != "persist"), "non-session non-ours cookie kept untouched");
+        assert!(
+            out.iter().all(|c| c["name"] != "persist"),
+            "non-session non-ours cookie kept untouched"
+        );
         // 二次保存：extended 里的 + 会话级 都被续期
         let set: HashSet<String> = keys.into_iter().collect();
-        let (again, _) = extend_cookies(&[json!({"name": "ours", "domain": ".mimo.ai", "path": "/", "expires": 1_799_999_999.0})], &set, now + 1);
+        let (again, _) = extend_cookies(
+            &[
+                json!({"name": "ours", "domain": ".mimo.ai", "path": "/", "expires": 1_799_999_999.0}),
+            ],
+            &set,
+            now + 1,
+        );
         assert_eq!(again.len(), 1);
+    }
+
+    #[test]
+    fn profile_blob_roundtrip_and_plaintext_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cookies.bin");
+        let plain: &[u8] = b"session-secret";
+
+        // 加密写 → 解密读，往返一致
+        write_profile_blob(path.clone(), plain).unwrap();
+        assert_eq!(read_profile_blob(&path).as_deref(), Some(plain));
+
+        #[cfg(windows)]
+        {
+            // Windows 上必须加密落盘：带魔数头，且文件中不含明文字节
+            let bytes = std::fs::read(&path).unwrap();
+            assert!(
+                bytes.starts_with(PROFILE_BLOB_MAGIC),
+                "expected encrypted blob"
+            );
+            assert!(
+                !bytes.windows(plain.len()).any(|w| w == plain),
+                "plaintext leaked into blob"
+            );
+        }
+
+        // 旧版明文（无魔数）兼容读入
+        std::fs::write(&path, plain).unwrap();
+        assert_eq!(read_profile_blob(&path).as_deref(), Some(plain));
+
+        #[cfg(windows)]
+        {
+            // 读旧版明文时自动迁移为加密格式
+            let bytes = std::fs::read(&path).unwrap();
+            assert!(
+                bytes.starts_with(PROFILE_BLOB_MAGIC),
+                "plaintext not migrated to encrypted blob"
+            );
+            assert_eq!(
+                read_profile_blob(&path).as_deref(),
+                Some(plain),
+                "roundtrip after migration"
+            );
+        }
     }
 
     #[test]
@@ -823,7 +1185,10 @@ mod tests {
         std::fs::create_dir_all(app.join("not-a-version")).unwrap();
         let exe = app.join("msedge.exe");
         std::fs::write(&exe, b"x").unwrap();
-        assert_eq!(detect_browser_version(&exe).as_deref(), Some("105.0.1343.53"));
+        assert_eq!(
+            detect_browser_version(&exe).as_deref(),
+            Some("105.0.1343.53")
+        );
         let ua = browser_user_agent(&exe).unwrap();
         assert!(ua.contains("Chrome/105.0.0.0"), "ua = {ua}");
         assert!(ua.contains("Edg/105.0.1343.53"), "ua = {ua}");
@@ -832,7 +1197,10 @@ mod tests {
         let nested = app.join("120.0.1.1").join("chrome.exe");
         std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
         std::fs::write(&nested, b"x").unwrap();
-        assert_eq!(detect_browser_version(&nested).as_deref(), Some("120.0.1.1"));
+        assert_eq!(
+            detect_browser_version(&nested).as_deref(),
+            Some("120.0.1.1")
+        );
         let ua = browser_user_agent(&nested).unwrap();
         assert!(ua.contains("Chrome/120.0.0.0") && !ua.contains("Edg/"));
 
@@ -864,7 +1232,14 @@ mod tests {
         let profile = session.profile("acc");
         std::fs::create_dir_all(&profile).unwrap();
         assert!(!session.has_session("acc"), "no cookie → no session");
-        std::fs::write(profile.join(PROFILE_COOKIE_FILE), serde_json::to_vec(&vec![json!({"name": "s", "domain": "x", "path": "/", "expires": 4_000_000_000.0})]).unwrap()).unwrap();
+        std::fs::write(
+            profile.join(PROFILE_COOKIE_FILE),
+            serde_json::to_vec(&vec![
+                json!({"name": "s", "domain": "x", "path": "/", "expires": 4_000_000_000.0}),
+            ])
+            .unwrap(),
+        )
+        .unwrap();
         assert!(session.has_session("acc"));
         session.invalidate("acc");
         assert!(!session.has_session("acc"));
@@ -876,7 +1251,14 @@ mod tests {
         // 过期 cookie 不算会话
         let session2 = BrowserSession::new(dir.path().join("other"));
         std::fs::create_dir_all(session2.profile("b")).unwrap();
-        std::fs::write(session2.profile("b").join(PROFILE_COOKIE_FILE), serde_json::to_vec(&vec![json!({"name": "s", "domain": "x", "path": "/", "expires": 1000.0})]).unwrap()).unwrap();
+        std::fs::write(
+            session2.profile("b").join(PROFILE_COOKIE_FILE),
+            serde_json::to_vec(&vec![
+                json!({"name": "s", "domain": "x", "path": "/", "expires": 1000.0}),
+            ])
+            .unwrap(),
+        )
+        .unwrap();
         assert!(!session2.has_session("b"));
         // 过期暂停自动失效
         session.with_state("acc", |s| s.pause_until = Some(1));
@@ -894,7 +1276,11 @@ mod tests {
         session.with_state("acc", |s| s.login_pending = true);
         let err = BrowserRunner::run(&session, "acc", "https://x", "1").unwrap_err();
         assert_eq!(err.code, ErrorCode::BrowserUnavailable);
-        assert!(err.detail.contains("登录") || err.detail.contains("窗口"), "detail = {}", err.detail);
+        assert!(
+            err.detail.contains("登录") || err.detail.contains("窗口"),
+            "detail = {}",
+            err.detail
+        );
         BrowserRunner::remove(&session, "acc").unwrap();
         assert!(!profile.exists());
     }
@@ -915,7 +1301,8 @@ mod tests {
         let session = BrowserSession::new(dir.path().to_path_buf());
         let page = format!("{}/page", server.base_url());
         let script = "(async()=>JSON.stringify({ok:1,href:location.href}))()";
-        let out = BrowserRunner::run(&session, "smoke", &page, script).expect("run in headless browser");
+        let out =
+            BrowserRunner::run(&session, "smoke", &page, script).expect("run in headless browser");
         let v: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["ok"], 1);
         assert!(v["href"].as_str().unwrap().ends_with("/page"));

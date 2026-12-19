@@ -122,6 +122,7 @@
   "error.opendesign.workspace-does-not-exist-account-has": "工作区不存在或该账号没有生效的 Design / Coding Plan",
   "error.quota.alert.invalid-url": "Webhook 地址必须以 http:// 或 https:// 开头",
   "error.quota.alert.url-required": "请先填写 Webhook 地址",
+  "error.quota.alert.blocked-url": "Webhook 地址不允许指向本机或内网",
   "error.qwencloud.cookie-expired": "Qwen Cloud Cookie 已失效，请重新复制控制台 Cookie",
   "error.qwencloud.cookie-incomplete": "Qwen Cloud Cookie 不完整，请粘贴浏览器里的完整 Cookie",
   "error.qwencloud.failed-to-parse-qwen-cloud-response": "Qwen Cloud 响应解析失败",
