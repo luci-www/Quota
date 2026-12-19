@@ -7,7 +7,7 @@ use semver::Version;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{BufRead, BufReader, Read, Write},
     os::windows::{fs::MetadataExt, process::CommandExt},
@@ -22,6 +22,35 @@ use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 const HOST: &str = "Quota.Pet.exe";
 const ROLES: [&str; 4] = ["vpet", "whale", "bailong", "custom"];
+/// v0.0.5 内置桌宠角色：由 Quota 主程序直接创建原生透明窗口，无需下载或安装扩展宿主。
+const BUILTIN: [&str; 3] = ["bean", "cat", "whale"];
+pub(crate) fn builtin(role: &str) -> bool {
+    BUILTIN.contains(&role)
+}
+pub(crate) fn valid_role(role: &str) -> bool {
+    builtin(role) || ROLES.contains(&role)
+}
+/// 需要接收配置/读数事件的主程序窗口（主面板、悬浮窗、详情卡与全部内置桌宠窗口）。
+pub(crate) fn targets(app: &AppHandle) -> Vec<String> {
+    let mut labels: Vec<String> = ["main", "floating", "ring-details"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    labels.extend(
+        app.webview_windows()
+            .into_keys()
+            .filter(|label| label.starts_with("pet-")),
+    );
+    labels
+}
+/// 旧版 WPF 角色统一迁移为内置角色，确保升级后桌宠立即可用。
+pub(crate) fn normalize_role(role: &str) -> &'static str {
+    match role {
+        "cat" => "cat",
+        "whale" => "whale",
+        _ => "bean",
+    }
+}
 type Result<T> = std::result::Result<T, String>;
 fn folder(role: &str) -> &str {
     if role == "vpet" {
@@ -513,6 +542,7 @@ fn usage(provider: &str, status: Option<&Status>, config: &Config) -> String {
 #[derive(Default)]
 pub struct Hosts {
     running: Mutex<BTreeMap<(usize, String), Instance>>,
+    native_ready: Mutex<BTreeSet<usize>>,
     busy: Mutex<()>,
     stopping: std::sync::atomic::AtomicBool,
 }
@@ -524,15 +554,53 @@ pub struct PetState {
     active: bool,
     custom_name: String,
 }
+fn open_native(app: &AppHandle, slot: usize) {
+    let label = format!("pet-{slot}");
+    if app.get_webview_window(&label).is_some() {
+        return;
+    }
+    let _ = tauri::WebviewWindowBuilder::new(
+        app,
+        label,
+        tauri::WebviewUrl::App("index.html#pet".into()),
+    )
+    .title("Quota Pet")
+    .inner_size(250., 300.)
+    .decorations(false)
+    .transparent(true)
+    .no_redirection_bitmap(true)
+    .shadow(false)
+    .visible(false)
+    .skip_taskbar(true)
+    .always_on_top(true)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .focused(false)
+    .build();
+}
+/// 桌宠窗口完成定位并显示后报到；主线程据此隐藏悬浮球并记录激活状态。
+#[tauri::command]
+pub fn pet_ready(hosts: State<SharedHosts>, slot: usize) {
+    hosts.native_ready.lock().unwrap().insert(slot);
+}
 #[tauri::command]
 pub fn pet_state(store: State<Shared>, hosts: State<SharedHosts>) -> PetState {
     let root = payload(&store.dir);
+    let mut roles: Vec<String> = BUILTIN.iter().map(|r| String::from(*r)).collect();
+    for role in installed(&root) {
+        if !roles.contains(&role) {
+            roles.push(role);
+        }
+    }
+    let active = !hosts.native_ready.lock().unwrap().is_empty()
+        || hosts.running.lock().unwrap().values().any(|p| p.ready);
     PetState {
-        roles: installed(&root),
+        roles,
         version: manifest(&root)
             .and_then(|v| v["version"].as_str().map(String::from))
-            .unwrap_or_default(),
-        active: hosts.running.lock().unwrap().values().any(|p| p.ready),
+            .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned()),
+        active,
         custom_name: crate::pet_import::custom_theme_name(&store.dir),
     }
 }
@@ -548,6 +616,7 @@ pub async fn change_pet(
     tauri::async_runtime::spawn_blocking(move || {
         let _lock = hosts.busy.try_lock().map_err(|_| "桌宠正在更新")?;
         hosts.running.lock().unwrap().clear();
+        hosts.native_ready.lock().unwrap().clear();
         let _ = app.emit("pet_active", false);
         let preview = store.snapshot().prefs.pet_preview;
         change(&app, &store.dir, &role, remove, preview)?;
@@ -575,6 +644,7 @@ pub async fn import_pet_host(
     tauri::async_runtime::spawn_blocking(move || {
         let _lock = hosts.busy.try_lock().map_err(|_| "桌宠正在更新")?;
         hosts.running.lock().unwrap().clear();
+        hosts.native_ready.lock().unwrap().clear();
         let _ = app.emit("pet_active", false);
         let root = payload(&dir);
         let parent = root.parent().ok_or("桌宠目录异常")?;
@@ -621,6 +691,7 @@ pub fn stop(app: &AppHandle) {
     hosts
         .stopping
         .store(true, std::sync::atomic::Ordering::SeqCst);
+    hosts.native_ready.lock().unwrap().clear();
     hosts.running.lock().unwrap().clear();
 }
 pub fn start(app: AppHandle) {
@@ -634,21 +705,65 @@ pub fn start(app: AppHandle) {
         }
         let mut active = false;
         let mut failed = Vec::new();
+        let mut native: Vec<usize> = Vec::new();
+        let mut tick = 0u32;
         loop {
-            thread::sleep(Duration::from_millis(600));
+            thread::sleep(Duration::from_millis(500));
             let Ok(_lock) = hosts.busy.try_lock() else {
                 active = false;
                 continue;
             };
             let config = store.snapshot();
-            let mut running = hosts.running.lock().unwrap();
             if hosts.stopping.load(std::sync::atomic::Ordering::SeqCst) {
                 return;
             }
-            let valid = |(slot, role): &(usize, String)| config.prefs.pets.get(*slot) == Some(role);
+            // 内置桌宠：每个 prefs.pets 槽位对应一个透明置顶 Tauri 窗口（pet-{slot}）。
+            let desired: Vec<usize> = config
+                .prefs
+                .pets
+                .iter()
+                .enumerate()
+                .filter(|(_, role)| builtin(role))
+                .map(|(slot, _)| slot)
+                .collect();
+            for slot in native.iter().copied().filter(|s| !desired.contains(s)) {
+                hosts.native_ready.lock().unwrap().remove(&slot);
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if let Some(window) = handle.get_webview_window(&format!("pet-{slot}")) {
+                        let _ = window.close();
+                    }
+                });
+            }
+            for slot in desired.iter().copied().filter(|s| !native.contains(s)) {
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || open_native(&handle, slot));
+            }
+            native = desired;
+            hosts
+                .native_ready
+                .lock()
+                .unwrap()
+                .retain(|slot| native.contains(slot));
+            tick = tick.wrapping_add(1);
+            // 窗口被系统意外关闭时兜底重建；open_native 对已存在窗口是幂等的。
+            if tick % 4 == 0 {
+                for slot in native.iter().copied() {
+                    let handle = app.clone();
+                    let _ = app.run_on_main_thread(move || open_native(&handle, slot));
+                }
+            }
+            // 兼容旧版 WPF 宿主角色（仅当用户仍保留 vpet/bailong/custom 配置且已安装扩展时启动）。
+            let mut running = hosts.running.lock().unwrap();
+            let valid = |(slot, role): &(usize, String)| {
+                config.prefs.pets.get(*slot) == Some(role) && !builtin(role)
+            };
             running.retain(|key, _| valid(key));
             failed.retain(|k| valid(k));
             for (slot, role) in config.prefs.pets.iter().enumerate() {
+                if builtin(role) {
+                    continue;
+                }
                 let key = (slot, role.clone());
                 if failed.contains(&key) {
                     continue;
@@ -667,7 +782,8 @@ pub fn start(app: AppHandle) {
                     let _ = app.emit("pet_error", "桌宠启动失败，请检查角色安装后重新启用");
                 }
             }
-            let visible = running.values().any(|p| p.ready);
+            let visible_native = !hosts.native_ready.lock().unwrap().is_empty();
+            let visible = visible_native || running.values().any(|p| p.ready);
             if visible != active {
                 active = visible;
                 let _ = app.emit("pet_active", active);
@@ -715,6 +831,22 @@ mod tests {
                 event["animations"]
             );
         }
+    }
+    #[test]
+    fn builtin_roles_are_valid_and_legacy_roles_normalize() {
+        for role in ["bean", "cat", "whale"] {
+            assert!(builtin(role), "{role} should be a built-in native pet");
+            assert!(valid_role(role));
+        }
+        assert!(!builtin("vpet"));
+        assert!(valid_role("vpet"));
+        assert!(!valid_role("unknown"));
+        assert_eq!(normalize_role("vpet"), "bean");
+        assert_eq!(normalize_role("bailong"), "bean");
+        assert_eq!(normalize_role("custom"), "bean");
+        assert_eq!(normalize_role("whale"), "whale");
+        assert_eq!(normalize_role("cat"), "cat");
+        assert_eq!(normalize_role("bean"), "bean");
     }
     #[test]
     fn message_excludes_source_identity() {

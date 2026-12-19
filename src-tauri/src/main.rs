@@ -2,7 +2,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod pet;
 mod pet_import;
-use pet::{import_pet_host, change_pet, pet_state, SharedHosts};
+use pet::{change_pet, import_pet_host, pet_ready, pet_state, SharedHosts};
 mod updates;
 use updates::{cancel_download, check_update, install_update};
 mod monitor;
@@ -496,6 +496,7 @@ fn main() {
                 install_update,
                 cancel_download,
                 pet_state,
+                pet_ready,
                 change_pet,
                 import_pet_host,
                 pet_import::import_dyberpet_pet,
@@ -509,7 +510,8 @@ fn main() {
             ];
             move |call: tauri::ipc::Invoke<tauri::Wry>| {
                 // 第三方登录页面不属于本地面板，拒绝它们调用自定义桌面命令。
-                let allowed = match call.message.webview().label() {
+                let label = call.message.webview().label().to_owned();
+                let allowed = match label.as_str() {
                     "main" | "floating" => true,
                     "ring-details" => matches!(
                         call.message.command(),
@@ -518,6 +520,18 @@ fn main() {
                             | "snapshots"
                             | "apply_surface"
                             | "place_details"
+                    ),
+                    // 内置桌宠窗口只允许读取展示数据、修改桌宠相关偏好与打开主面板。
+                    l if l.starts_with("pet-") => matches!(
+                        call.message.command(),
+                        "configuration"
+                            | "notices"
+                            | "snapshots"
+                            | "quota_catalog"
+                            | "save_preferences"
+                            | "show_panel"
+                            | "pet_ready"
+                            | "pet_state"
                     ),
                     _ => false,
                 };
@@ -542,7 +556,9 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label().starts_with("login-") {
+            let label = window.label();
+            // 登录页与桌宠窗口由自身生命周期管理；桌宠关闭需真正销毁窗口而非隐藏。
+            if label.starts_with("login-") || label.starts_with("pet-") {
                 return;
             }
             if let WindowEvent::CloseRequested { api, .. } = event {

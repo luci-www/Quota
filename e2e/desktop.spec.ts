@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { activitySeries } from '../src/activity'
 import { railOutline, railPlacement } from '../src/railGeometry'
 
-async function launch(page: Page, floating = false) {
+async function launch(page: Page, floating: boolean | 'pet' = false) {
   if (!floating)
     await page.exposeFunction('fitFixture', (height: number) =>
       page.setViewportSize({ width: 460, height }),
@@ -236,7 +236,16 @@ async function launch(page: Page, floating = false) {
       __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
       __TAURI_INTERNALS__: {
         metadata: {
-          currentWindow: { label: location.hash ? 'floating' : 'main' },
+          currentWindow: {
+            label:
+              location.hash.startsWith('#pet')
+                ? location.hash.slice(1) || 'pet-0'
+                : location.hash === '#floating'
+                  ? 'floating'
+                  : location.hash === '#ring-details'
+                    ? 'ring-details'
+                    : 'main',
+          },
           currentWebview: { label: 'main' },
         },
         transformCallback(fn: Function) {
@@ -380,7 +389,14 @@ async function launch(page: Page, floating = false) {
             case 'data_location':
               return { current: 'C:/example/data', error: '' }
             case 'pet_state':
-              return { roles: ['whale'], version: '0.3.2', active: false }
+              return { roles: ['bean', 'cat', 'whale'], version: '0.0.5', active: false }
+            case 'pet_ready':
+              ;(window as any).petReady = args.slot
+              return
+            case 'plugin:window|scale_factor':
+              return 1
+            case 'plugin:window|show':
+              return
             case 'apply_surface':
               return args.glass ? 'glass' : 'solid'
             case 'window_dragging':
@@ -428,7 +444,9 @@ async function launch(page: Page, floating = false) {
       },
     })
   })
-  await page.goto('/' + (floating ? '#floating' : ''), { waitUntil: 'domcontentloaded' })
+  await page.goto('/' + (floating === 'pet' ? '#pet-0' : floating ? '#floating' : ''), {
+    waitUntil: 'domcontentloaded',
+  })
   return issues
 }
 test('compact platform overview', async ({ page }, info) => {
@@ -1285,7 +1303,10 @@ test('original settings navigation', async ({ page }, info) => {
       await expect(page.getByText('贴边自动隐藏', { exact: true })).toBeVisible()
       await page.getByRole('button', { name: '桌宠', exact: true }).click()
       await page.screenshot({ path: info.outputPath('pets.png') })
-      await page.getByTitle('新增实例').click()
+      await page.getByTitle('新增实例').first().click()
+      await expect(page.getByText('小豆', { exact: true })).toBeVisible()
+      await expect(page.getByText('安装', { exact: true })).toHaveCount(0)
+      await expect(page.getByLabel('启用桌宠')).toBeEnabled()
       await page.getByText('关闭全部桌宠').click()
       await expect(page.getByText('关闭全部桌宠')).toHaveCount(0)
     }
@@ -1443,6 +1464,44 @@ test('悬浮球只显示平台名与余额', async ({ page }, info) => {
   await expect(ball).not.toContainText('今日使用')
   await expect(ball).not.toContainText('余额')
   await page.screenshot({ path: info.outputPath('float-balance.png'), omitBackground: true })
+  expect(issues).toEqual([])
+})
+test('内置桌宠窗口显示角色、用量气泡与右键菜单', async ({ page }, info) => {
+  await page.setViewportSize({ width: 250, height: 300 })
+  const issues = await launch(page, 'pet')
+  const pet = page.locator('.pet-window')
+  await expect(pet).toHaveClass(/bean/)
+  const bubble = pet.locator('.bubble')
+  await expect(bubble).toContainText('Codex')
+  await expect(bubble.locator('.value')).toHaveText('82%')
+  await expect(bubble.locator('.sub')).toContainText('重置')
+  expect(await page.evaluate(() => (window as any).petReady)).toBe(0)
+  await page.screenshot({ path: info.outputPath('pet-bean.png'), omitBackground: true })
+  // 点击有跳动反馈
+  await pet.locator('.pet-stage').click({ position: { x: 85, y: 90 } })
+  await expect(pet).toHaveClass(/bouncing/)
+  // 右键菜单可切换形象，偏好保存后角色立即更新
+  await pet.click({ button: 'right', position: { x: 200, y: 250 } })
+  await expect(pet.locator('.pet-menu')).toBeVisible()
+  await page.screenshot({ path: info.outputPath('pet-menu.png'), omitBackground: true })
+  await pet.locator('.roles button').filter({ hasText: '小橘猫' }).click()
+  await expect(pet).toHaveClass(/cat/)
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('saved-prefs') || '{}').pets)).toEqual([
+    'cat',
+  ])
+  // 切换用量气泡开关并打开主面板
+  await pet.click({ button: 'right', position: { x: 200, y: 250 } })
+  await pet.getByRole('button', { name: '隐藏用量气泡' }).click()
+  await expect(bubble).toBeHidden()
+  await pet.click({ button: 'right', position: { x: 200, y: 250 } })
+  await pet.getByRole('button', { name: '打开 Quota 面板' }).click()
+  await expect.poll(() => page.evaluate(() => (window as any).opened)).toEqual(['codex'])
+  // 小鲸鱼形象截图
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent('fixture-prefs', { detail: { pets: ['whale'] } })),
+  )
+  await expect(pet).toHaveClass(/whale/)
+  await page.screenshot({ path: info.outputPath('pet-whale.png'), omitBackground: true })
   expect(issues).toEqual([])
 })
 test('主面板背景粒子与全部本机 CLI 来源清单可见', async ({ page }, info) => {

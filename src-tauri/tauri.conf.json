@@ -1,6 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Quota",
+  "version": "0.0.5",
   "identifier": "com.quota.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",

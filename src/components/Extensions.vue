@@ -1,128 +1,68 @@
 <script setup lang="ts">
 import { t } from '../i18n'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { Check, Download, Minus, Plus, RefreshCw, Trash2 } from '@lucide/vue'
+import { Check, Download, Minus, Plus } from '@lucide/vue'
 import { notify, prefs, save } from '../state'
 import { update, checking, checkUpdates } from '../updates'
-import { open } from '@tauri-apps/plugin-dialog'
-// Quota：按决策不内置任何角色动画素材，角色素材由使用者自行上传 zip 安装。
-// 角色列表中的图标统一用中性占位图，取代上游的角色预览图。
-import placeholder from '../../assets/pet/placeholder.svg'
+import PetArt from './PetArt.vue'
+
 defineProps<{ pets: boolean }>()
-const roles = computed(() => [
-  { key: 'vpet', name: '萝莉斯', icon: placeholder },
-  { key: 'whale', name: '鲸鱼娘', icon: placeholder },
-  { key: 'bailong', name: '小龙娘', icon: placeholder },
-  { key: 'custom', name: installed.value?.custom_name || '自定义桌宠', icon: placeholder },
-])
-const selected = ref((localStorage.getItem('quota.pet.default') || localStorage.getItem('tokenmeter.pet.default')) || 'vpet')
+// v0.0.5：桌宠改为 Quota 内置原生窗口，无需下载安装扩展包或角色素材。
+const roles = [
+  { key: 'bean', name: '小豆', desc: '蓝紫水滴精灵，元气满满' },
+  { key: 'cat', name: '小橘猫', desc: '爱打盹的橘猫，尾巴摇不停' },
+  { key: 'whale', name: '小鲸鱼', desc: '会喷水的小鲸鱼，安静陪伴' },
+]
+const initial = localStorage.getItem('quota.pet.default') || 'bean'
+const selected = ref(roles.some((r) => r.key === initial) ? initial : 'bean')
 function selectRole(role: string) {
   selected.value = role
   localStorage.setItem('quota.pet.default', role)
-  save({ pets: [role, ...prefs.value.pets.slice(1)] })
+  const list = prefs.value.pets.slice()
+  if (list.length) list[0] = role
+  else list.push(role)
+  void save({ pets: list })
 }
 function enable() {
-  if (prefs.value.pets.length) save({ pets: [] })
-  else if (installed.value?.roles.length)
-    selectRole(
-      installed.value.roles.includes(selected.value) ? selected.value : installed.value.roles[0],
-    )
+  if (prefs.value.pets.length) void save({ pets: [] })
+  else selectRole(selected.value)
 }
-const installed = ref<{ roles: string[]; version: string; active: boolean; custom_name?: string }>()
-/// 导入 DyberPet 主题素材（zip）：后端转换成本工具 WPF 桌宠的 custom 角色（APNG 动画）。
-async function importDyberpet() {
-  try {
-    const picked = await open({
-      title: '选择 DyberPet 主题素材包（zip）',
-      multiple: false,
-      filters: [{ name: 'DyberPet 主题（zip）', extensions: ['zip'] }],
-    })
-    if (!picked || Array.isArray(picked)) return
-    busy.value = 'custom'
-    progress.value = 100
-    const result = await invoke<{ name: string; animations: number; frames: number; bytes: number }>(
-      'import_dyberpet_pet',
-      { path: picked },
-    )
-    await reload()
-    selectRole('custom')
-    notify(
-      `已导入「${result.name}」：${result.animations} 段动作 / ${result.frames} 帧（${(result.bytes / 1048576).toFixed(1)} MB）`,
-    )
-  } catch (e) {
-    notify(String(e))
-  } finally {
-    busy.value = ''
+function count(role: string) {
+  return prefs.value.pets.filter((v) => v === role).length
+}
+function adjust(role: string, add: boolean) {
+  const list = prefs.value.pets.slice()
+  if (add) {
+    if (list.length < 12) list.push(role)
+  } else {
+    const index = list.lastIndexOf(role)
+    if (index >= 0) list.splice(index, 1)
   }
+  void save({ pets: list })
 }
-/// 导入本地桌宠扩展包（zip，独立 WPF 宿主，不联网下载）。
-async function importHost() {
-  try {
-    const picked = await open({
-      title: '选择桌宠扩展包（zip）',
-      multiple: false,
-      filters: [{ name: '桌宠扩展包（zip）', extensions: ['zip'] }],
-    })
-    if (!picked || Array.isArray(picked)) return
-    busy.value = 'host'
-    progress.value = 100
-    const ver = await invoke<string>('import_pet_host', { path: picked })
-    await reload()
-    selectRole('custom')
-    notify(`桌宠扩展已安装 v${ver}`)
-  } catch (e) {
-    notify(String(e))
-  } finally {
-    busy.value = ''
-  }
-}
+// 下列状态仅用于“系统与数据 → 更新与关于”的主程序更新。
 const version = ref('')
 const confirm = ref('')
 const busy = ref('')
 const progress = ref(0)
 const downloading = computed(() => busy.value !== '')
 let unlisten: UnlistenFn | undefined
-async function reload() {
-  installed.value = await invoke('pet_state')
-}
 onMounted(async () => {
   unlisten = await listen<number>('download_progress', (e) => {
     progress.value = e.payload
   })
   version.value = await getVersion()
-  await reload()
 })
 onUnmounted(() => unlisten?.())
-function count(role: string) {
-  return prefs.value.pets.filter((v) => v === role).length
-}
-function adjust(role: string, add: boolean) {
-  const list = prefs.value.pets.slice()
-  if (add) list.push(role)
-  else if (list.includes(role)) list.splice(list.lastIndexOf(role), 1)
-  save({ pets: list })
-}
-async function change(role: string, remove = false) {
-  if (remove && confirm.value !== role) {
-    confirm.value = role
-    return
-  }
-  confirm.value = ''
-  busy.value = role
-  progress.value = 0
-  try {
-    await invoke('change_pet', { role, remove })
-    await reload()
-    notify(remove ? '已移除角色' : '角色安装完成')
-  } catch (e) {
-    notify(e)
-  } finally {
+watch(
+  () => prefs.value.pets.length,
+  () => {
     busy.value = ''
-  }
-}
+  },
+)
 function togglePreview() {
   update.value = undefined
   save({ preview: !prefs.value.preview })
@@ -151,7 +91,7 @@ async function install() {
 </script>
 <template>
   <template v-if="pets">
-    <p>{{ t('下载安装桌宠扩展包后可启用。扩展独立更新，不影响主程序。') }}</p>
+    <p>{{ t('内置 3 款动态桌宠，无需下载安装。开启后会出现在桌面右下角，可拖动、点击互动、右键打开菜单。') }}</p>
     <section class="card">
       <label class="entry"
         ><span
@@ -162,7 +102,6 @@ async function install() {
           type="checkbox"
           class="switch"
           :aria-label="t('启用桌宠')"
-          :disabled="!installed?.roles.length"
           :checked="!!prefs.pets.length"
           @change="enable"
       /></label>
@@ -182,32 +121,31 @@ async function install() {
     <section class="card">
       <h2>{{ t('角色') }}</h2>
       <div v-for="role in roles" :key="role.key" class="role row">
-        <img :src="role.icon" alt="" />{{ t(role.name) }}
-        <div class="push row" v-if="installed?.roles.includes(role.key)">
+        <PetArt :role="role.key" class="thumb" />
+        <div class="role-name">
+          <b>{{ t(role.name) }}</b>
+          <small>{{ t(role.desc) }}</small>
+        </div>
+        <div class="push row stepper">
           <button
-            :disabled="!count(role.key) || downloading"
             :title="t('减少实例')"
+            :disabled="!count(role.key)"
             @click="adjust(role.key, false)"
           >
             <Minus />
           </button>
-          {{ count(role.key)
-          }}<button :title="t('新增实例')" :disabled="downloading" @click="adjust(role.key, true)">
+          <span class="count">{{ count(role.key) }}</span>
+          <button
+            :title="t('新增实例')"
+            :disabled="prefs.pets.length >= 12"
+            @click="adjust(role.key, true)"
+          >
             <Plus />
           </button>
-          <button :title="t(role.key === 'custom' ? '更新素材' : '更新角色')" :disabled="downloading" @click="role.key === 'custom' ? importDyberpet() : change(role.key)">
-            <RefreshCw />
-          </button>
-          <button :title="t('移除角色')" :disabled="downloading" @click="change(role.key, true)">
-            <Trash2 />{{ confirm === role.key ? t('确认删除') : '' }}
-          </button>
         </div>
-        <button class="outline push" v-else :disabled="downloading" @click="role.key === 'custom' ? importDyberpet() : change(role.key)">
-          {{ t(role.key === 'custom' ? '导入素材' : '安装') }}
-        </button>
         <button
           class="outline"
-          :disabled="!installed?.roles.includes(role.key) || downloading"
+          :class="{ selected: prefs.pets[0] === role.key }"
           @click="selectRole(role.key)"
         >
           <Check v-if="prefs.pets[0] === role.key" />{{
@@ -215,30 +153,20 @@ async function install() {
           }}
         </button>
       </div>
-      <button v-if="prefs.pets.length" class="link push" @click="save({ pets: [] })">
-        {{ t('关闭全部桌宠') }}
-      </button>
-      <small v-else>{{ t('多开请使用桌宠右键菜单。') }}</small>
+      <div class="row between footer">
+        <small>{{ prefs.pets.length ? t('已启用 {n} 只桌宠').replace('{n}', String(prefs.pets.length)) : t('桌宠未启用') }}</small>
+        <button v-if="prefs.pets.length" class="link" @click="save({ pets: [] })">
+          {{ t('关闭全部桌宠') }}
+        </button>
+      </div>
     </section>
     <section class="card">
-      <h2>{{ t('桌宠更新') }}</h2>
-      <div class="between">
-        {{ t('当前版本') }}<span>{{ installed?.version || t('未安装') }}</span>
-      </div>
-      <button class="outline push" :disabled="downloading" @click="importHost">
-        <Download />{{ t('导入桌宠扩展包（zip）') }}
-      </button>
-      <small>{{ t('选择独立 WPF 桌宠宿主 zip 离线安装；角色素材请在上方「自定义桌宠」导入 DyberPet 主题包。') }}</small>
-      <label
-        >{{ t('更新通道')
-        }}<select
-          :value="prefs.pet_preview ? 'preview' : 'stable'"
-          @change="save({ pet_preview: !prefs.pet_preview })"
-        >
-          <option value="stable">{{ t('正式版') }}</option>
-          <option value="preview">{{ t('体验版') }}</option>
-        </select></label
-      >
+      <h2>{{ t('桌宠互动') }}</h2>
+      <ul class="tips">
+        <li>{{ t('按住角色拖动到屏幕任意位置，位置会自动记住。') }}</li>
+        <li>{{ t('单击角色会开心跳动，双击打开 Quota 主面板。') }}</li>
+        <li>{{ t('右键角色可显示/隐藏用量气泡、切换形象、再来一只、打开设置或关闭桌宠。') }}</li>
+      </ul>
     </section>
   </template>
   <template v-else>
@@ -278,28 +206,65 @@ async function install() {
     </section>
     <section class="card">
       <h2>Quota</h2>
-      <p>{{ t('本地优先的 Windows 用量与额度面板：30 家在线额度源、16 家本机 CLI 统计与可选的 WPF 桌宠扩展。') }}</p>
+      <p>{{ t('本地优先的 Windows 用量与额度面板：30 家在线额度源、16 家本机 CLI 统计与 3 款内置动态桌宠。') }}</p>
     </section>
   </template>
-  <div v-if="busy" class="toast row">
+  <div v-if="busy && !pets" class="toast row">
     {{ progress === 100 ? t('正在处理文件…') : t('正在下载 ') + progress + '%' }}
     <button v-if="progress < 100" @click="invoke('cancel_download')">{{ t('取消') }}</button>
   </div>
 </template>
 <style scoped>
 .role {
-  min-height: 32px;
+  min-height: 48px;
+  gap: 8px;
+  flex-wrap: wrap;
 }
-.role img {
-  width: 28px;
-  height: 28px;
-  object-fit: contain;
+.thumb {
+  width: 42px !important;
+  height: 42px !important;
+  flex: none;
+  filter: none;
 }
-.role .row {
+.role-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 86px;
+  gap: 1px;
+}
+.role-name small {
+  color: var(--muted, #93a5c8);
+  font-size: 11px;
+  line-height: 1.25;
+}
+.stepper {
   gap: 2px;
+  align-items: center;
 }
-.role .row button {
+.stepper button {
   padding-inline: 5px;
+}
+.stepper .count {
+  min-width: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.role > button.outline.selected {
+  border-color: var(--accent, #3478f6);
+  color: var(--accent, #3478f6);
+}
+.footer {
+  margin-top: 8px;
+}
+.tips {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted, #93a5c8);
+  line-height: 1.5;
 }
 .notes {
   white-space: pre-wrap;

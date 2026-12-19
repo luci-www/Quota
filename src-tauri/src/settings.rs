@@ -700,23 +700,9 @@ impl Store {
             config.prefs.cc_switch = true;
             config.prefs.phase3_multi_enabled = true;
         }
-        // 角色也可以在主桌宠右键菜单切换；重启时沿用宿主最后保存的选择。
-        if let Some(first) = config.prefs.pets.first_mut() {
-            if let Some(layout) = read_json(&dir.join("vpet/layout.json")) {
-                if let Some(role) = layout["character"]
-                    .as_str()
-                    .filter(|r| matches!(*r, "vpet" | "whale" | "bailong"))
-                {
-                    let folder = if role == "vpet" { "vup" } else { role };
-                    if dir
-                        .join("extensions/vpet/resources/pet")
-                        .join(folder)
-                        .is_dir()
-                    {
-                        *first = role.into();
-                    }
-                }
-            }
+        // v0.0.5：桌宠改为内置原生窗口，旧版 WPF 角色统一映射到内置角色，升级后直接可用。
+        for role in &mut config.prefs.pets {
+            *role = crate::pet::normalize_role(role).to_owned();
         }
         let store = Arc::new(Self {
             dir,
@@ -760,8 +746,8 @@ impl Store {
             return Err(error);
         }
         *state = next;
-        for label in ["main", "floating", "ring-details"] {
-            let _ = app.emit_to(label, "configuration", &*state);
+        for label in crate::pet::targets(app) {
+            let _ = app.emit_to(&label, "configuration", &*state);
         }
         Ok(())
     }
@@ -833,7 +819,7 @@ pub fn save_preferences(app: AppHandle, store: State<Shared>, patch: Value) -> R
             || p.pets.len() > 36
             || p.pets
                 .iter()
-                .any(|r| !matches!(r.as_str(), "vpet" | "whale" | "bailong" | "custom"))
+                .any(|r| !crate::pet::valid_role(r))
             || !(5..=86400).contains(&p.interval)
             || !(72..=124).contains(&p.size)
             || !(1..=50).contains(&p.threshold)

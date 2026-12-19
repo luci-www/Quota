@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "2.0.3"
+  #define MyAppVersion "0.0.5"
 #endif
 #define MyAppName "Quota"
 #define MyAppExeName "Quota.exe"

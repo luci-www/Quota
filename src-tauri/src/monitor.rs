@@ -266,8 +266,8 @@ fn record(
     Ok(alerts)
 }
 fn emit(app: &AppHandle, id: &str, status: &Status) {
-    for label in ["main", "floating", "ring-details"] {
-        let _ = app.emit_to(label, "reading", (id, status));
+    for label in crate::pet::targets(app) {
+        let _ = app.emit_to(&label, "reading", (id, status));
     }
 }
 fn auth_notice(

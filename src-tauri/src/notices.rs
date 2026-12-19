@@ -289,8 +289,8 @@ pub fn start(app: AppHandle) {
             let mut old = shared.lock().unwrap();
             if *old != state {
                 *old = state.clone();
-                for label in ["main", "floating", "ring-details"] {
-                    let _ = app.emit_to(label, "notices", &state);
+                for label in crate::pet::targets(&app) {
+                    let _ = app.emit_to(&label, "notices", &state);
                 }
             }
             drop(old);
