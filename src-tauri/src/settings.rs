@@ -188,6 +188,9 @@ pub struct Prefs {
     pub interval: u64,
     pub multi: bool,
     pub cc_switch: bool,
+    /// 第二阶段迁移标记：首次加载时默认启用多账户与内置 CC Switch。
+    #[serde(default)]
+    pub phase3_multi_enabled: bool,
     pub alerts: bool,
     pub threshold: u8,
     pub recovery: bool,
@@ -242,8 +245,9 @@ impl Default for Prefs {
             auto_collapse: true,
             autostart: false,
             interval: 60,
-            multi: false,
+            multi: true,
             cc_switch: true,
+            phase3_multi_enabled: true,
             alerts: false,
             threshold: 10,
             recovery: false,
@@ -690,6 +694,12 @@ impl Store {
         for (key, value) in default_roots() {
             config.prefs.roots.entry(key).or_insert(value);
         }
+        // 已有配置升级：默认启用多账户与内置 CC Switch（只迁移一次，之后尊重用户关闭）。
+        if !config.prefs.phase3_multi_enabled {
+            config.prefs.multi = true;
+            config.prefs.cc_switch = true;
+            config.prefs.phase3_multi_enabled = true;
+        }
         // 角色也可以在主桌宠右键菜单切换；重启时沿用宿主最后保存的选择。
         if let Some(first) = config.prefs.pets.first_mut() {
             if let Some(layout) = read_json(&dir.join("vpet/layout.json")) {
@@ -827,13 +837,13 @@ pub fn save_preferences(app: AppHandle, store: State<Shared>, patch: Value) -> R
             || !(5..=86400).contains(&p.interval)
             || !(72..=124).contains(&p.size)
             || !(1..=50).contains(&p.threshold)
-            || !(70..=100).contains(&p.opacity)
+            || !(0..=100).contains(&p.opacity)
             || [p.light_opacity, p.dark_opacity]
                 .into_iter()
                 .flatten()
-                .any(|v| !(70..=100).contains(&v))
-            || p.light_transparency > 25
-            || p.dark_transparency > 25
+                .any(|v| v > 100)
+            || p.light_transparency > 100
+            || p.dark_transparency > 100
             || !(1..=60).contains(&p.minute_interval)
             || !matches!(p.minute_chart.as_str(), "bar" | "line")
             || !(40..=120).contains(&p.ring_width)

@@ -161,12 +161,13 @@ mod tests {
             "qwen-cloud",
             "synthetic",
             "trae-cn",
+            "volcengine",
             "warp",
             "zai",
         ] {
             assert!(ids.contains(&expected), "missing provider {expected}; ids = {ids:?}");
         }
-        assert_eq!(ids.len(), 30);
+        assert_eq!(ids.len(), 31);
         // 展示名 / 说明经过语言包翻译（没有残留 provider.* key）
         for p in &all {
             assert!(!p.name.starts_with("provider."), "untranslated name for {}", p.id);

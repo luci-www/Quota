@@ -52,7 +52,7 @@ const pages: Record<string, string> = {
   settings: '设置',
   appearance: '外观',
   connections: '账户连接',
-  multi: '多账户',
+  multi: '应用与启动',
   desktop: '悬浮与桌宠',
   system: '系统与数据',
   collection: '采集与提醒',
@@ -185,11 +185,6 @@ function back() {
   if (page.value === 'connections') {
     picker.value?.cancel()
     page.value = settingsReturn.value
-    return
-  }
-  if (page.value === 'multi') {
-    edit(active.value)
-    settingsReturn.value = 'settings'
     return
   }
   if (page.value === 'settings') page.value = origin.value

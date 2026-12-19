@@ -18,8 +18,9 @@ import {
   option,
   page,
   prefs,
-  providers,
+  providerLabel,
   platformEntries,
+  quotaCatalogProviders,
   reorderEntries,
   shortName,
   extraPins,
@@ -172,7 +173,20 @@ const aliases: Record<string, string> = {
   antigravity: 'Google Gemini CLI Gemini Web Code Assist Magpie agy 谷歌 反重力 双子座 网页版',
 }
 function matches(a: Account) {
-  const terms = [name(a), a.provider, providers[a.provider], aliases[a.provider]].join(' ').toLowerCase()
+  const info =
+    catalog.value.find((p) => p.id === a.provider) ||
+    quotaCatalogProviders.value.find((p) => p.id === a.provider)
+  const terms = [
+    name(a),
+    a.provider,
+    providerLabel(a.provider),
+    aliases[a.provider],
+    info?.name,
+    info?.description,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
   return query.value
     .trim()
     .toLowerCase()
@@ -282,18 +296,34 @@ function cancel() {
   fields.value = {}
   close()
 }
+function isLegacyProvider(id: string) {
+  return Object.hasOwn(definitions, id)
+}
+function lockedByCC(a: Account) {
+  return !!(a.fields && a.fields.CC_SWITCH_ACCOUNT_ID) && !prefs.value.cc_switch
+}
 function edit(account?: Account, id = '', add = false) {
   cancel()
-  quotaPage.value = false
   quotaEditing.value = undefined
   quotaAccount.value = undefined
   failure.value = ''
   adding.value = add
   current.value = account
+  const pid = account?.provider || id
   title.value = account?.name || ''
-  provider.value = account?.provider || id
+  provider.value = pid
   fields.value = { ...account?.fields }
   advanced.value = !!account?.profile || !!Object.keys(fields.value).length
+  if (pid && !isLegacyProvider(pid)) {
+    const apply = () => {
+      const p =
+        catalog.value.find((item) => item.id === pid) ||
+        quotaCatalogProviders.value.find((item) => item.id === pid)
+      if (p) startQuota(p, account)
+    }
+    if (catalog.value.length) apply()
+    else void loadCatalog().then(apply)
+  }
   page.value = 'connections'
 }
 function setSource(event: Event) {
@@ -319,7 +349,7 @@ function selectNew(id: string) {
   else emit('edit', undefined, id)
 }
 function nameFor(id: string) {
-  return ({ claude: 'Claude', mimo: 'MiMo' } as Record<string, string>)[id] || providers[id]
+  return ({ claude: 'Claude', mimo: 'MiMo' } as Record<string, string>)[id] || providerLabel(id)
 }
 async function browse(k: string) {
   const path = await pick({ directory: !k.endsWith('_FILE'), multiple: false })
@@ -359,7 +389,6 @@ async function submit() {
 const failure = ref('')
 // ===== Quota 扩展额度源（M2）：内置 provider 目录 + 浏览器登录窗口 + 自定义 JSON 映射 =====
 const catalog = ref<CatalogProvider[]>([])
-const quotaPage = ref(false)
 const quotaEditing = ref<CatalogProvider>()
 const quotaAccount = ref<Account>()
 const quotaFields = ref<Record<string, string>>({})
@@ -368,7 +397,6 @@ const quotaFailure = ref('')
 const quotaSaving = ref(false)
 const quotaTesting = ref(false)
 const quotaVerified = ref(false)
-const quotaQuery = ref('')
 const browserState = ref<{ has_session: boolean; paused: boolean }>()
 const credentialLabel: Record<string, string> = {
   api_key: 'API Key',
@@ -395,18 +423,7 @@ async function loadCatalog() {
     catalog.value = []
   }
 }
-function openQuotaPage() {
-  cancelLogin()
-  failure.value = ''
-  quotaPage.value = true
-  quotaEditing.value = undefined
-  quotaAccount.value = undefined
-  quotaQuery.value = ''
-  page.value = 'connections'
-  void loadCatalog()
-}
-function closeQuotaPage() {
-  quotaPage.value = false
+function clearQuotaEditing() {
   quotaEditing.value = undefined
   quotaAccount.value = undefined
   quotaFailure.value = ''
@@ -414,15 +431,9 @@ function closeQuotaPage() {
     .then((next) => (config.value = next as typeof config.value))
     .catch(() => {})
 }
-const quotaCatalog = computed(() => {
-  const words = quotaQuery.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  return catalog.value.filter((p) => {
-    const hay = [p.name, p.id, p.description].join(' ').toLowerCase()
-    return words.every((w) => hay.includes(w))
-  })
-})
-function quotaAccounts(id: string) {
-  return (config.value?.accounts || []).filter((a) => a.provider === id)
+function backToQuotaList() {
+  clearQuotaEditing()
+  page.value = 'overview'
 }
 async function refreshBrowserState() {
   if (!quotaAccount.value) {
@@ -448,12 +459,6 @@ function startQuota(p: CatalogProvider, a?: Account) {
   quotaVerified.value = false
   browserState.value = undefined
   if (a && p.credential === 'browser_session') void refreshBrowserState()
-}
-function backToQuotaList() {
-  quotaEditing.value = undefined
-  quotaAccount.value = undefined
-  quotaFailure.value = ''
-  void loadCatalog()
 }
 function quotaFieldChanged() {
   quotaVerified.value = false
@@ -501,8 +506,9 @@ async function quotaSave(keepOpen = false) {
     }
     if (found) quotaAccount.value = found
     if (!keepOpen) {
-      backToQuotaList()
-      if (wasNew) page.value = 'overview'
+      quotaEditing.value = undefined
+      quotaAccount.value = undefined
+      page.value = 'overview'
     }
   } catch (e) {
     quotaFailure.value = String(e)
@@ -534,14 +540,6 @@ async function quotaBrowserComplete() {
     quotaFailure.value = String(e)
   }
 }
-async function quotaRemove(a: Account) {
-  try {
-    await invoke('remove_connection', { id: a.id })
-    if (quotaAccount.value?.id === a.id) quotaAccount.value = undefined
-  } catch (e) {
-    quotaFailure.value = String(e)
-  }
-}
 async function remove() {
   try {
     await invoke('remove_connection', { id: removing.value!.id })
@@ -553,42 +551,18 @@ async function remove() {
 defineExpose({ open, edit, visible, cancel, close })
 </script>
 <template>
-  <!-- Quota 扩展额度源（M2）：26 家内置 provider -->
-  <form v-if="page === 'connections' && quotaPage && !quotaEditing" class="settings-page connection quota-page" @submit.prevent>
+  <!-- 统一平台中心：平台切换、账户连接与扩展额度源合并为一个入口 -->
+  <form v-if="page === 'connections' && quotaEditing" class="settings-page connection quota-page" @submit.prevent="quotaSave(false)">
     <section class="card">
       <div class="row source">
-        <button type="button" class="link" @click="closeQuotaPage">← {{ t('返回连接') }}</button>
-        <b class="push">{{ t('扩展额度源') }} · {{ catalog.length }}</b>
-      </div>
-      <p>{{ t('内置 QuotaPanel 的 30 家平台接口：API Key、控制台 Cookie、浏览器登录窗口与自定义 JSON 映射。凭据存入 Windows 凭据管理器。') }}</p>
-      <input v-model="quotaQuery" :placeholder="t('搜索平台名称或说明')" />
-    </section>
-    <section class="card quota-list">
-      <div v-for="p in quotaCatalog" :key="p.id" class="quota-row">
-        <div class="quota-info">
-          <strong>{{ p.name }}</strong>
-          <small class="muted">{{ credentialLabel[p.credential] || p.credential }}</small>
-          <p>{{ p.description }}</p>
-          <div v-if="quotaAccounts(p.id).length" class="quota-chips">
-            <span v-for="a in quotaAccounts(p.id)" :key="a.id" class="quota-chip">
-              <button type="button" class="link" @click="startQuota(p, a)">{{ a.name || p.name }} · {{ t('编辑') }}</button>
-              <button type="button" class="link danger-text" @click="quotaRemove(a)">{{ t('删除') }}</button>
-            </span>
-          </div>
-        </div>
-        <button type="button" class="outline" @click="startQuota(p)">{{ t('添加连接') }}</button>
-      </div>
-      <p v-if="!quotaCatalog.length">{{ t('没有找到匹配的平台') }}</p>
-    </section>
-  </form>
-  <form v-else-if="page === 'connections' && quotaPage && quotaEditing" class="settings-page connection quota-page" @submit.prevent="quotaSave(false)">
-    <section class="card">
-      <div class="row source">
-        <button type="button" class="link" @click="backToQuotaList">← {{ t('返回扩展列表') }}</button>
-        <b class="push">{{ quotaEditing.name }}</b>
+        <button type="button" class="link" @click="backToQuotaList">← {{ t('返回连接') }}</button>
+        <button type="button" class="outline push row" :title="t('切换 AI 平台')" @click="open">
+          <img class="logo" :class="quotaEditing.id" :src="icon(quotaEditing.id)" alt="" />{{ quotaEditing.name }}
+        </button>
       </div>
       <p>{{ quotaEditing.description }}</p>
       <small class="muted">{{ credentialLabel[quotaEditing.credential] || quotaEditing.credential }}</small>
+      <p class="muted">{{ t('内置 Quota 的 30 家平台接口：API Key、控制台 Cookie、浏览器登录窗口与自定义 JSON 映射。凭据存入 Windows 凭据管理器。') }}</p>
     </section>
     <section class="card account-fields">
       <label>{{ t('显示名称') }}<input v-model="quotaTitle" :placeholder="quotaEditing.name" maxlength="80" /></label>
@@ -672,15 +646,8 @@ defineExpose({ open, edit, visible, cancel, close })
         </button>
         <button
           type="button"
-          class="outline quota-entry"
-          :title="t('扩展额度源')"
-          @click="openQuotaPage"
-        >
-          {{ t('更多平台') }}
-        </button>
-        <button
-          type="button"
           class="outline"
+          :title="t('管理多账户')"
           @click="
             () => {
               cancelLogin()
@@ -691,10 +658,11 @@ defineExpose({ open, edit, visible, cancel, close })
           {{ t('管理多账户') }}
         </button>
       </div>
+      <p>{{ t('内置 Quota 的 30 家平台接口：API Key、控制台 Cookie、浏览器登录窗口与自定义 JSON 映射。凭据存入 Windows 凭据管理器。') }}</p>
       <p v-if="!formLocal">{{ t('选择平台并按提示配置，再点“测试连接”。凭据仅在本机保存。') }}</p>
     </section>
     <section class="card account-fields">
-      <h2>{{ formLocal ? t('本机登录') : providers[provider] + ' ' + t('凭据') }}</h2>
+      <h2>{{ formLocal ? t('本机登录') : nameFor(provider) + ' ' + t('凭据') }}</h2>
       <p v-if="formLocal">{{ builtIn ? 'CC Switch' : t(hints[provider]) }}</p>
       <p v-else-if="provider === 'nayuto'">{{ t(hints[provider]) }}</p>
       <button
@@ -722,7 +690,7 @@ defineExpose({ open, edit, visible, cancel, close })
         <ChevronRight :class="{ down: advanced }" />{{ t('高级设置') }}
       </button>
       <label v-if="advanced || adding || current?.profile || current?.name || prefs.multi"
-        >{{ t('显示名称') }}<input v-model="title" :placeholder="providers[provider]" maxlength="80"
+        >{{ t('显示名称') }}<input v-model="title" :placeholder="nameFor(provider)" maxlength="80"
       /></label>
       <template v-if="(!formLocal || advanced) && !builtIn">
         <template
@@ -872,7 +840,7 @@ defineExpose({ open, edit, visible, cancel, close })
             </button>
             <button
               class="identity"
-              :disabled="!!a.fields.CC_SWITCH_ACCOUNT_ID && !prefs.cc_switch"
+              :disabled="lockedByCC(a)"
               @click="a.revision ? selectAccount(a) : selectNew(a.provider)"
             >
               <img class="logo" :class="a.provider" :src="icon(a.provider)" alt="" />

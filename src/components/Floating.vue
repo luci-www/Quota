@@ -26,6 +26,7 @@ import {
   reorderEntries,
   applySurface,
   prefs,
+  providerLabel,
   rendered,
   save,
   status,
@@ -33,7 +34,7 @@ import {
 import type { Account } from '../types'
 import Rings from './Rings.vue'
 import { railOutline, railPlacement } from '../railGeometry'
-import { clock, money, quotaPercent, compactQuotas, tone } from '../metrics'
+import { quotaPercent, compactQuotas, tone } from '../metrics'
 
 const expanded = ref(false)
 const pet = ref(false)
@@ -46,20 +47,17 @@ const rail = computed(() => prefs.value.floating === 'light_ring')
 const items = computed(() => (rail.value ? railItems.value : [active.value]))
 const width = computed(() => (rail.value ? prefs.value.ring_width || 58 : prefs.value.size))
 const reading = computed(() => status(active.value)?.data)
-const quota = computed(() => reading.value?.windows[0])
-const subscription = computed(() =>
-  ['codex', 'claude', 'cursor', 'antigravity', 'workbuddy'].includes(active.value?.provider || ''),
+const subscription = computed(
+  () =>
+    !!reading.value?.windows.length ||
+    ['codex', 'claude', 'cursor', 'antigravity', 'workbuddy'].includes(active.value?.provider || ''),
 )
-const primaryValue = computed(() =>
-  subscription.value
-    ? amount(reading.value, true, active.value?.provider).replace('—', '--')
-    : money(reading.value?.metrics.today_cost, reading.value?.currency),
-)
-const resetClock = computed(() =>
-  quota.value && (quota.value.minutes === 300 || quota.value.title === '5h') && quota.value.reset
-    ? clock(quota.value.reset, 'clock', active.value?.provider === 'codex')
-    : '',
-)
+// 悬浮球只展示平台名与余额（有额度窗口时为剩余额度百分比），不展示今日消耗、重置时间等次要信息。
+const primaryValue = computed(() => amount(reading.value, true, active.value?.provider).replace('—', '--'))
+const floatName = computed(() => {
+  const label = providerLabel(active.value?.provider || '')
+  return label.length > 10 ? label.slice(0, 9) + '…' : label
+})
 const peak = computed(() => active.value?.provider === 'deepseek' && notices.value.peak)
 const edge = ref<'left' | 'right' | ''>('right')
 const rows = ref<HTMLElement>()
@@ -529,14 +527,14 @@ onMounted(async () => {
             :windows="reading?.windows || []"
             :stale="!!status(a)?.error"
           >
+            <text x="60" y="38" font-size="12" font-weight="600">{{ floatName }}</text>
             <text
               x="60"
-              :y="resetClock ? 65 : 72"
-              :font-size="primaryValue.length <= 3 ? 33 : primaryValue.length === 4 ? 29 : 22"
+              y="73"
+              :font-size="primaryValue.length <= 4 ? 30 : primaryValue.length <= 6 ? 23 : 18"
               >{{ primaryValue }}</text
             >
-            <text v-if="resetClock" x="60" y="86" font-size="13">{{ resetClock }}</text>
-          </Rings>
+            </Rings>
           <svg v-else class="money-ball" viewBox="0 0 120 120" text-anchor="middle">
             <defs>
               <linearGradient id="shimmer" x2="0" y2="1">
@@ -561,14 +559,15 @@ onMounted(async () => {
                 repeatCount="indefinite"
               />
             </ellipse>
-            <text x="60" y="31" font-size="12">{{ t('今日使用') }}</text>
-            <text x="60" y="53" font-weight="bold" :font-size="primaryValue.length > 8 ? 16 : 21">
+            <text x="60" y="41" font-size="12" font-weight="600">{{ floatName }}</text>
+            <text
+              x="60"
+              y="82"
+              fill="var(--link)"
+              :font-size="primaryValue.length <= 5 ? 24 : primaryValue.length <= 7 ? 19 : 15"
+              font-weight="bold"
+            >
               {{ primaryValue }}
-            </text>
-            <path d="M30 64H90" stroke="var(--stroke)" />
-            <text x="60" y="77" font-size="11">{{ t('余额') }}</text>
-            <text x="60" y="95" fill="var(--link)" font-size="15" font-weight="bold">
-              {{ amount(reading).replace('—', '--') }}
             </text>
           </svg>
         </button>

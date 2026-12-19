@@ -56,6 +56,19 @@ async function launch(page: Page, floating = false) {
       fields: {},
       background: ['codex', 'cursor'].includes(id),
     }))
+    const catalogProviders = [
+      { id: 'doubao', name: '豆包', description: '在独立登录窗口登录豆包后读取订阅 AI 额度用量', credential: 'browser_session', docs_url: '', key_optional: true, fields: [] },
+      { id: 'doubao-work', name: '豆包工作', description: '在独立登录窗口登录豆包工作后读取订阅 AI 额度用量', credential: 'browser_session', docs_url: '', key_optional: true, fields: [] },
+      { id: 'trae-cn', name: 'TRAE CN', description: '在独立登录窗口登录 TRAE CN 后读取套餐积分用量', credential: 'browser_session', docs_url: '', key_optional: true, fields: [] },
+      { id: 'qoder-cn', name: 'Qoder CN', description: '在独立登录窗口登录 Qoder CN 后读取 Credits 用量', credential: 'browser_session', docs_url: '', key_optional: true, fields: [] },
+      { id: 'volcengine', name: '火山引擎', description: '使用火山引擎 Access Key 查询火山方舟 Agent Plan 额度', credential: 'api_key', docs_url: '', key_optional: false, fields: [
+        { name: 'ACCESS_KEY_ID', label: 'Access Key ID', hint: '', secret: true, required: true, multiline: false },
+        { name: 'SECRET_ACCESS_KEY', label: 'Secret Access Key', hint: '', secret: true, required: true, multiline: false },
+      ] },
+      { id: 'custom', name: '自定义平台', description: '任意 REST 接口（JSON 响应）', credential: 'custom', docs_url: '', key_optional: false, fields: [
+        { name: 'CONFIG', label: '自定义配置（JSON）', hint: '', secret: true, required: true, multiline: true },
+      ] },
+    ]
     Object.assign(prefs, JSON.parse(sessionStorage.getItem('saved-prefs') || '{}'))
     const config = { prefs, accounts }
     const snapshots = Object.fromEntries(
@@ -253,6 +266,45 @@ async function launch(page: Page, floating = false) {
               return {}
             case 'configuration':
               return structuredClone(config)
+            case 'quota_catalog':
+              return structuredClone(catalogProviders)
+            case 'quota_test_connection':
+              return true
+            case 'quota_browser_state':
+              return { has_session: false, paused: false }
+            case 'quota_browser_open':
+              ;((window as any).browserOpened ??= []).push(args.id)
+              return
+            case 'quota_browser_complete':
+              ;((window as any).browserCompleted ??= []).push(args.id)
+              return
+            case 'save_connection': {
+              const savedFields = JSON.parse(JSON.stringify(args.fields ?? {}))
+              if (args.accountId) {
+                const found = accounts.find((a) => a.id === args.accountId)
+                if (found) Object.assign(found, { name: args.name, fields: savedFields, revision: 'r' + (++next) })
+              } else {
+                accounts.push({
+                  id: 'acc-' + (++next),
+                  provider: args.provider,
+                  name: args.name,
+                  revision: 'r' + next,
+                  fields: savedFields,
+                  pinned: true,
+                  background: false,
+                  profile: false,
+                  legacy: false,
+                } as any)
+              }
+              emit('configuration', structuredClone(config))
+              return
+            }
+            case 'remove_connection': {
+              const at = accounts.findIndex((a) => a.id === args.id)
+              if (at >= 0) accounts.splice(at, 1)
+              emit('configuration', structuredClone(config))
+              return
+            }
             case 'snapshots':
               return snapshots
             case 'account_options':
@@ -1212,15 +1264,16 @@ test('usage history requires a valid inclusive range and explicit confirmation',
 test('original settings navigation', async ({ page }, info) => {
   const issues = await launch(page)
   await page.getByTitle('设置', { exact: true }).click()
-  await expect(page.locator('.home-link')).toHaveCount(4)
+  await expect(page.locator('.home-link')).toHaveCount(5)
   await page.screenshot({ path: info.outputPath('settings.png') })
-  for (const [key, name] of ['外观', '悬浮与桌宠', '采集与提醒', '系统与数据'].entries()) {
+  for (const [key, name] of ['外观', '悬浮与桌宠', '应用与启动', '采集与提醒', '系统与数据'].entries()) {
     await page.locator('.home-link').filter({ hasText: name }).click()
     await expect(page.locator('.titlebar h1')).toHaveText(name)
     await page.screenshot({
-      path: info.outputPath(['appearance', 'desktop', 'collection', 'system'][key] + '.png'),
+      path: info.outputPath(['appearance', 'desktop', 'app', 'collection', 'system'][key] + '.png'),
     })
     if (key === 1) {
+      await expect(page.getByText('开机自动运行', { exact: true })).toHaveCount(0)
       const style = page.getByLabel('悬浮样式')
       await style.selectOption('light_ring')
       await expect(page.getByText('贴边自动隐藏', { exact: true })).toHaveCount(0)
@@ -1237,25 +1290,36 @@ test('original settings navigation', async ({ page }, info) => {
       await expect(page.getByText('关闭全部桌宠')).toHaveCount(0)
     }
     if (key === 2) {
+      await expect(page.getByText('开机自动运行', { exact: true })).toBeVisible()
+      await expect(page.getByText('启用多账户', { exact: true })).toBeVisible()
+      await expect(page.getByText('内置 CC Switch', { exact: true })).toBeVisible()
+      await page.getByText('账户档案', { exact: true }).click()
+      await expect(page.getByText('添加账户', { exact: true })).toBeVisible()
+    }
+    if (key === 3) {
       await page.getByText('提醒规则').click()
       await page.getByText('低额度提醒', { exact: true }).click()
       await expect(page.getByText('剩余额度阈值', { exact: false })).toBeVisible()
     }
-    if (key === 3) {
+    if (key === 4) {
       for (const lang of ['en', 'zh-tw', 'ja', 'ko', 'zh-cn']) {
         await page.getByLabel('Language').selectOption(lang)
         await expect(page.locator('html')).toHaveAttribute('lang', lang)
         expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
       }
     }
-    await page.keyboard.press('Escape')
+    await page.locator('button.back').click()
+    await expect(page.locator('.home-link')).toHaveCount(5)
   }
+  await page.screenshot({ path: info.outputPath('settings-returned.png') })
   await page.getByText('管理连接').click()
   await page.screenshot({ path: info.outputPath('connections.png') })
   await page.getByText('管理多账户').click()
   await page.screenshot({ path: info.outputPath('multi.png') })
-  await page.keyboard.press('Escape')
-  await page.keyboard.press('Escape')
+  for (let i = 0; i < 4 && !(await page.locator('.home-link').count()); i++) {
+    await page.locator('button.back').first().click()
+  }
+  await expect(page.locator('.home-link')).toHaveCount(5)
   await page.locator('.home-link').first().click()
   await page.getByText('浅色', { exact: true }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
@@ -1324,6 +1388,61 @@ test('WorkBuddy 需要先完成浏览器登录再验证，空凭据给出明确�
   ).toBeVisible()
   await page.getByText('验证并保存', { exact: true }).click()
   await expect.poll(() => page.evaluate(() => (window as any).savedLogin)).toBe('workbuddy')
+  expect(issues).toEqual([])
+})
+test('平台切换与账户连接合并，包含中国平台、火山引擎与自定义平台', async ({ page }, info) => {
+  const issues = await launch(page)
+  await page.keyboard.press('Control+k')
+  const dialog = page.locator('dialog[open]')
+  await expect(dialog).toContainText('切换 AI 平台')
+  for (const name of ['豆包工作', 'TRAE CN', 'Qoder CN', '火山引擎', '自定义平台']) {
+    await expect(dialog.locator('.provider-entry').filter({ hasText: name }).first()).toBeVisible()
+  }
+  const names = await dialog.locator('.provider-entry .identity strong').allTextContents()
+  expect(names.indexOf('豆包')).toBeGreaterThan(-1)
+  expect(names.indexOf('豆包')).toBeLessThan(names.indexOf('自定义平台'))
+  expect(names.indexOf('火山引擎')).toBeLessThan(names.indexOf('自定义平台'))
+  await dialog.locator('.provider-entry .identity').filter({ hasText: /^豆包$/ }).first().click()
+  await expect(page.locator('.titlebar h1')).toHaveText('账户连接')
+  await expect(page.getByText('内置 Quota 的 30 家平台接口', { exact: false })).toBeVisible()
+  await expect(page.getByText('更多平台', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('打开登录窗口', { exact: true })).toBeVisible()
+  await expect
+    .poll(() => page.locator('.connection .source img.logo').first().getAttribute('src'))
+    .toContain('Doubao')
+  await page.screenshot({ path: info.outputPath('doubao-connect.png') })
+  // 同一入口切换平台：不再有独立的扩展额度源列表页
+  await page.locator('.connection .source button.outline').first().click()
+  await page.locator('dialog[open] .provider-entry .identity').filter({ hasText: '火山引擎' }).first().click()
+  await expect(page.locator('.quota-field').filter({ hasText: 'Access Key ID' }).locator('input')).toBeVisible()
+  await expect
+    .poll(() => page.locator('.connection .source img.logo').first().getAttribute('src'))
+    .toContain('Volcengine')
+  await page.locator('.quota-field').filter({ hasText: 'Access Key ID' }).locator('input').fill('AKLTtest')
+  await page.locator('.quota-field').filter({ hasText: 'Secret Access Key' }).locator('input').fill('secret')
+  await page.getByText('测试连接', { exact: true }).click()
+  await expect(page.getByText('验证通过', { exact: true })).toBeVisible()
+  await page.getByText('保存并连接', { exact: true }).click()
+  await expect(page.locator('.titlebar h1')).toHaveCount(0)
+  await page.keyboard.press('Control+k')
+  await page.locator('dialog[open]').getByPlaceholder('搜索 AI 平台').fill('自定义')
+  await page.locator('dialog[open] .provider-entry .identity').filter({ hasText: '自定义平台' }).first().click()
+  await expect(page.locator('.quota-field textarea')).toHaveValue(/我的中转站/)
+  await page.screenshot({ path: info.outputPath('custom-connect.png') })
+  expect(issues).toEqual([])
+})
+test('悬浮球只显示平台名与余额', async ({ page }, info) => {
+  await page.setViewportSize({ width: 88, height: 88 })
+  const issues = await launch(page, true)
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent('fixture-prefs', { detail: { active: 'deepseek' } })),
+  )
+  const ball = page.locator('.money-ball')
+  await expect(ball).toContainText('DeepSeek')
+  await expect(ball).toContainText('¥99.92')
+  await expect(ball).not.toContainText('今日使用')
+  await expect(ball).not.toContainText('余额')
+  await page.screenshot({ path: info.outputPath('float-balance.png'), omitBackground: true })
   expect(issues).toEqual([])
 })
 test('主面板背景粒子与全部本机 CLI 来源清单可见', async ({ page }, info) => {
@@ -1482,19 +1601,19 @@ test('panel glass can be switched and retains independent theme levels', async (
   const slider = page.getByRole('slider', { name: /背景不透明度/ })
   await expect(control).toBeChecked()
   await slider.press('Home')
-  await expect(slider).toHaveValue('70')
+  await expect(slider).toHaveValue('0')
   const alpha = () =>
     page.evaluate(() => Number(document.documentElement.style.getPropertyValue('--surface-alpha')))
-  await expect.poll(alpha).toBeCloseTo(143 / 255, 3)
+  await expect.poll(alpha).toBeCloseTo(56 / 255, 3)
   await control.uncheck()
   await expect.poll(alpha).toBe(1)
   await control.check()
-  await expect.poll(alpha).toBeCloseTo(143 / 255, 3)
+  await expect.poll(alpha).toBeCloseTo(56 / 255, 3)
   await page.getByText('浅色', { exact: true }).click()
   await expect(slider).toHaveValue('100')
-  await expect.poll(alpha).toBeCloseTo(214 / 255, 3)
+  await expect.poll(alpha).toBeCloseTo(248 / 255, 3)
   await page.getByText('深色', { exact: true }).click()
-  await expect(slider).toHaveValue('70')
+  await expect(slider).toHaveValue('0')
   expect(issues).toEqual([])
 })
 test('stale results and unrelated weekly windows never replace the current pair', async ({ page }) => {

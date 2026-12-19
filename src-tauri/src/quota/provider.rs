@@ -174,6 +174,7 @@ pub fn builtin() -> Registry {
     crate::quota::provider_alibaba_coding::register(&mut registry);
     crate::quota::provider_browser::register(&mut registry);
     crate::quota::provider_cn_browser::register(&mut registry);
+    registry.register(&crate::quota::provider_volcengine::VOLCENGINE);
     crate::quota::provider_chutes::register(&mut registry);
     crate::quota::provider_clinepass::register(&mut registry);
     crate::quota::provider_codebuff::register(&mut registry);

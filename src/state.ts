@@ -2,7 +2,7 @@ import { t, locale } from './i18n'
 import { computed, ref, shallowRef, watchEffect } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import type { Account, Config, Preferences, Reading, Status } from './types'
+import type { Account, CatalogProvider, Config, Preferences, Reading, Status } from './types'
 
 export const providers: Record<string, string> = {
   codex: 'Codex',
@@ -41,22 +41,45 @@ const logos = import.meta.glob('../assets/providers/*.svg', {
 const files: Record<string, string> = {
   codex: 'openai',
   openai: 'openai',
+  'openai-api': 'openai',
   claude: 'claude-color',
+  'claude-web': 'claude-color',
   cursor: 'cursor',
+  'cursor-web': 'cursor',
   deepseek: 'deepseek-color',
   antigravity: 'gemini-color',
   gemini: 'gemini-color',
   workbuddy: 'workbuddy',
   mimo: 'xiaomimimo',
+  doubao: 'doubao-color',
+  'doubao-work': 'doubao-color',
+  'trae-cn': 'trae-color',
+  'qoder-cn': 'qoder-color',
+  volcengine: 'volcengine-color',
+  kimi: 'kimi-color',
+  'kimi-code': 'kimi-color',
+  minimax: 'minimax-color',
+  'qwen-cloud': 'qwen-color',
+  'alibaba-coding': 'bailian-color',
+  zai: 'zhipu-color',
+  copilot: 'copilot-color',
+  openrouter: 'openrouter',
+  chutes: 'chutes',
+  custom: 'custom',
 }
 export function icon(provider: string) {
   return logos['../assets/providers/' + (files[provider] || 'generic') + '.svg'] as string
 }
 export const quotaNames = ref<Record<string, string>>({})
-/** 拉取扩展额度源目录（仅用于显示名；后端不可用时静默忽略）。 */
+export const quotaCatalogProviders = ref<CatalogProvider[]>([])
+export function providerLabel(id: string) {
+  return providers[id] || quotaNames.value[id] || id
+}
+/** 拉取扩展额度源目录（显示名 + 表单字段 + 凭据类型；后端不可用时静默忽略）。 */
 export async function loadQuotaCatalog() {
   try {
-    const list = await invoke<{ id: string; name: string }[]>('quota_catalog')
+    const list = await invoke<CatalogProvider[]>('quota_catalog')
+    quotaCatalogProviders.value = list
     quotaNames.value = Object.fromEntries(list.map((p) => [p.id, p.name]))
   } catch {
     /* e2e 或旧后端无此命令时保持空表 */
@@ -168,15 +191,15 @@ export async function start() {
       '--accent',
       p.sync_accent === false ? (dark.value ? p.dark_accent : p.light_accent) : p.accent,
     )
-    // 原版的磨砂不透明度只映射到背景染色；卡片、数字和图标保持独立。
-    const minimum = dark.value ? 143 : 163
-    const maximum = dark.value ? 204 : 214
+    // 背景不透明度支持 0–100：0 = 完全透明，100 = 完全不透明（实色）。
+    const minimum = dark.value ? 56 : 76
+    const maximum = dark.value ? 240 : 248
     const alpha =
       material.value === 'glass'
-        ? (minimum + ((maximum - minimum) * (surfaceLevel.value - 70)) / 30) / 255
+        ? (minimum + ((maximum - minimum) * Math.min(100, Math.max(0, surfaceLevel.value))) / 100) / 255
         : material.value === 'solid'
           ? 1
-          : 1 - surfaceLevel.value / 100
+          : 1 - Math.min(100, Math.max(0, surfaceLevel.value)) / 100
     root.dataset.material = material.value
     root.style.setProperty('--surface-alpha', String(alpha))
   })
@@ -300,20 +323,59 @@ function sorted(entries: Account[], keys: string[] = []) {
     (a, b) => (rank.get(entryKey(a)) ?? keys.length) - (rank.get(entryKey(b)) ?? keys.length),
   )
 }
+// 平台列表默认排序：Claude、GPT（Codex / OpenAI）、Cursor 置顶，其后优先中国厂商，再其他海外平台，自定义平台垫底。
+const preferredProviders = [
+  'claude',
+  'codex',
+  'cursor',
+  'openai',
+  'deepseek',
+  'doubao',
+  'doubao-work',
+  'trae-cn',
+  'qoder-cn',
+  'workbuddy',
+  'mimo',
+  'nayuto',
+  'kimi',
+  'kimi-code',
+  'minimax',
+  'qwen-cloud',
+  'alibaba-coding',
+  'zai',
+  'volcengine',
+  'antigravity',
+  'claude-web',
+  'codex-web',
+  'openai-api',
+  'cursor-web',
+  'copilot',
+  'openrouter',
+  'opencode',
+  'opendesign',
+  'commandcode',
+  'factory',
+  'devin',
+  'devpass',
+  'clinepass',
+  'codebuff',
+  'chutes',
+  'grok',
+  'ibmbob',
+  'synthetic',
+  'warp',
+  'custom',
+]
+function preferredRank(id: string) {
+  const index = preferredProviders.indexOf(id)
+  return index < 0 ? preferredProviders.length : index
+}
 export const platformEntries = computed(() => {
   const connected = config.value!.accounts.filter((a) => !a.profile || prefs.value.multi)
-  const available = [
-    'deepseek',
-    'mimo',
-    'codex',
-    'cursor',
-    'nayuto',
-    'claude',
-    'openai',
-    'workbuddy',
-    'antigravity',
-  ]
+  const allIds = [...new Set([...Object.keys(providers), ...Object.keys(quotaNames.value)])]
+  const available = allIds
     .filter((id) => !connected.some((a) => a.provider === id))
+    .sort((a, b) => preferredRank(a) - preferredRank(b) || a.localeCompare(b))
     .map((provider) => ({
       provider,
       id: 'add-' + provider,
@@ -325,7 +387,8 @@ export const platformEntries = computed(() => {
       profile: false,
       legacy: false,
     }))
-  return sorted([...connected, ...available], prefs.value.provider_order)
+  const connectedSorted = sorted([...connected], prefs.value.provider_order)
+  return [...connectedSorted, ...available]
 })
 export const shortcuts = computed(() =>
   platformEntries.value.filter((a) => a.pinned && (!a.revision || accounts.value.includes(a))),
@@ -357,13 +420,7 @@ export function reorderEntries(items: Account[], from: Account, to: Account, rin
   return save({ [key]: order.map((id) => (ids.includes(id) ? ids[i++] : id)) })
 }
 export function shortName(a: Account) {
-  return (
-    a.name ||
-    ({ claude: 'Claude', mimo: 'MiMo' } as Record<string, string>)[a.provider] ||
-    providers[a.provider] ||
-    quotaNames.value[a.provider] ||
-    a.provider
-  )
+  return a.name || ({ claude: 'Claude', mimo: 'MiMo' } as Record<string, string>)[a.provider] || providerLabel(a.provider)
 }
 export function dayKey(offset = 0) {
   const d = new Date(now.value)

@@ -35,7 +35,6 @@ type Flag = { [K in keyof Preferences]-?: Preferences[K] extends boolean ? K : n
 const behavior: [Flag, string, string][] = [
   ['edge_hide', '贴边自动隐藏', '靠近屏幕边缘时隐藏悬浮球'],
   ['counterclockwise', '周额度环逆时针', '开启后逆时针显示周额度，关闭时顺时针显示'],
-  ['autostart', '开机自动运行', '登录 Windows 后启动 Quota'],
 ]
 const floatingControls = computed(() =>
   prefs.value.floating === 'light_ring' ? behavior.filter(([key]) => key !== 'edge_hide') : behavior,
@@ -207,7 +206,8 @@ function update(key: keyof Preferences, event: Event) {
 }
 const tab = ref(0)
 const menu: Record<string, string[]> = {
-  desktop: ['悬浮与启动', '桌宠'],
+  desktop: ['悬浮与桌宠', '桌宠'],
+  multi: ['应用与启动', '账户档案'],
   collection: ['采集与统计', '提醒规则'],
   system: ['数据存储', '更新与关于'],
 }
@@ -248,8 +248,6 @@ const routes = computed(() => {
           color: '#82c6ff',
           summary:
             t(styles.find(([key]) => key === p.floating)?.[1] || '悬浮球') +
-            ' · ' +
-            t(p.autostart ? '开机自启' : '开机自启已关') +
             (p.pets.length ? ' · ' + t('桌宠已开') : ''),
         },
       ],
@@ -257,6 +255,17 @@ const routes = computed(() => {
     {
       group: '应用',
       items: [
+        {
+          id: 'multi',
+          label: '应用与启动',
+          icon: Monitor,
+          color: '#8ea8ff',
+          summary: [
+            t(p.autostart ? '开机自启' : '开机自启已关'),
+            t(p.multi ? '多账户已开' : '多账户已关'),
+            t(p.cc_switch ? 'CC Switch 已内置' : 'CC Switch 已关'),
+          ].join(' · '),
+        },
         {
           id: 'collection',
           label: '采集与提醒',
@@ -345,7 +354,7 @@ async function remove(a: Account) {
       <div v-for="group in routes" :key="group.group" class="section">
         <p>{{ t(group.group) }}</p>
         <section class="card">
-          <button v-for="item in group.items" :key="item.id" @click="page = item.id" class="home-link">
+          <button v-for="item in group.items" :key="item.id" @click="page = item.id; tab = 0" class="home-link">
             <span class="tile" :style="{ '--tile': item.color }"><component :is="item.icon" /></span>
             <span class="description clip"
               ><b>{{ t(item.label) }}</b
@@ -387,8 +396,8 @@ async function remove(a: Account) {
           }}<input
             class="push"
             type="range"
-            :min="material === 'basic' ? 0 : 70"
-            :max="material === 'basic' ? 25 : 100"
+            :min="0"
+            :max="100"
             :value="surfaceLevel"
             @input="changeLevel"
           /><small>{{ surfaceLevel }}%</small></label
@@ -448,59 +457,87 @@ async function remove(a: Account) {
       </div>
     </template>
     <template v-else-if="page === 'multi'">
-      <p>{{ t('独立管理同一平台的多个连接，不修改默认连接或 CLI 登录。') }}</p>
-      <section
-        class="card"
-        v-for="[key, title, help] in [
-          ['multi', '启用多账户', '关闭后停止所有账户档案的采集与展示，保留已有配置。'],
-          [
-            'cc_switch',
-            '连接 CC Switch',
-            '自动发现并采集 CC Switch 账号，关闭后停止连接，保留账号配置。',
-          ],
-        ]"
-        :key="key"
-      >
-        <label class="entry"
-          ><span
-            ><h2>{{ t(title) }}</h2>
-            <small>{{ t(help) }}</small></span
-          ><input
-            class="switch"
-            type="checkbox"
-            :checked="!!prefs[key as Flag]"
-            :disabled="key === 'cc_switch' && !prefs.multi"
-            @change="save({ [key]: !prefs[key as Flag] })"
-        /></label>
-        <template v-if="key === 'cc_switch' && prefs.multi && prefs.cc_switch">
-          <small>{{ t('连接将为 CC Switch 启用仅本机可用的调试端口，查询其托管账户额度。') }}</small>
-          <button class="action push" :disabled="connecting" @click="connectCC">
-            {{ t('连接 CC Switch') }}
-          </button>
-        </template>
-      </section>
-      <section class="card space">
-        <div class="between">
-          <h2>{{ t('账户档案') }}</h2>
-          <button
-            class="action"
-            :disabled="!prefs.multi"
-            @click="emit('edit', undefined, active?.provider || 'codex', true)"
+      <div class="segments section-tabs">
+        <button
+          v-for="(text, i) in menu.multi"
+          :key="text"
+          :class="{ selected: i === tab }"
+          @click="tab = i"
+        >
+          {{ t(text) }}
+        </button>
+      </div>
+      <div class="settings-content" :key="'multi' + tab">
+        <template v-if="tab === 0">
+          <section class="card">
+            <label class="entry"
+              ><span
+                ><h2>{{ t('开机自动运行') }}</h2>
+                <small>{{ t('登录 Windows 后启动 Quota') }}</small></span
+              ><input
+                class="switch"
+                type="checkbox"
+                :checked="prefs.autostart"
+                @change="save({ autostart: !prefs.autostart })"
+            /></label>
+          </section>
+          <section
+            class="card"
+            v-for="[key, title, help] in [
+              ['multi', '启用多账户', '关闭后停止所有账户档案的采集与展示，保留已有配置。'],
+              [
+                'cc_switch',
+                '内置 CC Switch',
+                '自动发现并采集 CC Switch 账号，关闭后停止连接，保留账号配置。',
+              ],
+            ]"
+            :key="key"
           >
-            {{ t('添加账户') }}
-          </button>
-        </div>
-        <p v-if="!prefs.multi">{{ t('多账户已关闭，已有配置已保留。') }}</p>
-        <div v-for="a in config?.accounts.filter((a) => a.profile)" :key="a.id" class="row">
-          <button :disabled="!prefs.multi" @click="choose(a)">
-            <img class="logo" :class="a.provider" :src="icon(a.provider)" alt="" />{{ name(a) }}
-          </button>
-          <button class="link push" @click="emit('edit', a)">{{ t('编辑') }}</button>
-          <button :title="t('删除')" @click="remove(a)">
-            <Trash2 />{{ missing?.id === a.id ? t('确认删除') : '' }}
-          </button>
-        </div>
-      </section>
+            <label class="entry"
+              ><span
+                ><h2>{{ t(title) }}</h2>
+                <small>{{ t(help) }}</small></span
+              ><input
+                class="switch"
+                type="checkbox"
+                :checked="!!prefs[key as Flag]"
+                :disabled="key === 'cc_switch' && !prefs.multi"
+                @change="save({ [key]: !prefs[key as Flag] })"
+            /></label>
+            <template v-if="key === 'cc_switch' && prefs.multi && prefs.cc_switch">
+              <small>{{ t('连接将为 CC Switch 启用仅本机可用的调试端口，查询其托管账户额度。') }}</small>
+              <button class="action push" :disabled="connecting" @click="connectCC">
+                {{ t('连接 CC Switch') }}
+              </button>
+            </template>
+          </section>
+          <p>{{ t('独立管理同一平台的多个连接，不修改默认连接或 CLI 登录。') }}</p>
+        </template>
+        <template v-else>
+          <section class="card space">
+            <div class="between">
+              <h2>{{ t('账户档案') }}</h2>
+              <button
+                class="action"
+                :disabled="!prefs.multi"
+                @click="emit('edit', undefined, active?.provider || 'codex', true)"
+              >
+                {{ t('添加账户') }}
+              </button>
+            </div>
+            <p v-if="!prefs.multi">{{ t('多账户已关闭，已有配置已保留。') }}</p>
+            <div v-for="a in config?.accounts.filter((a) => a.profile)" :key="a.id" class="row">
+              <button :disabled="!prefs.multi" @click="choose(a)">
+                <img class="logo" :class="a.provider" :src="icon(a.provider)" alt="" />{{ name(a) }}
+              </button>
+              <button class="link push" @click="emit('edit', a)">{{ t('编辑') }}</button>
+              <button :title="t('删除')" @click="remove(a)">
+                <Trash2 />{{ missing?.id === a.id ? t('确认删除') : '' }}
+              </button>
+            </div>
+          </section>
+        </template>
+      </div>
     </template>
     <template v-else>
       <div class="segments section-tabs">
