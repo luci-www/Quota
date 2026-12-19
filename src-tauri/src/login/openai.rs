@@ -29,7 +29,7 @@ pub fn blocked_host() -> Option<String> {
 
 fn directory(profile: &str) -> Option<PathBuf> {
     let id = uuid::Uuid::parse_str(profile).ok()?.simple().to_string();
-    (profile == id).then_some(dirs::data_local_dir()?.join("TokenSpider/openai").join(id))
+    (profile == id).then_some(dirs::data_local_dir()?.join("Quota/openai").join(id))
 }
 
 // WebView2 关闭后仍会短暂占用文件。只清理本应用生成且不再被任何账户引用的目录。
@@ -75,7 +75,7 @@ fn browser(app: &AppHandle, profile: &str, visible: bool) -> Result<WebviewWindo
     };
     // 每次授权独立保存 WebView2 会话。仅读取账单页显示的金额，不导出登录令牌。
     WebviewWindowBuilder::new(app, label, WebviewUrl::External(BILLING.parse().unwrap()))
-        .title("TokenMeter · OpenAI API")
+        .title("Quota · OpenAI API")
         .inner_size(980., 720.)
         .visible(visible)
         .focused(visible)

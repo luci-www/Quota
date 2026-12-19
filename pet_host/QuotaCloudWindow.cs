@@ -13,7 +13,7 @@ using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
-namespace TokenMeter.Pet;
+namespace Quota.Pet;
 
 internal sealed class QuotaCloudWindow : Window
 {

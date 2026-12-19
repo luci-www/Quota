@@ -50,6 +50,6 @@
   },
   "bundle": {
     "active": false,
-    "icon": ["../assets/TokenMeter.ico"]
+    "icon": ["../assets/Quota.ico"]
   }
 }

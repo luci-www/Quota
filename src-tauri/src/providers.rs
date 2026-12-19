@@ -382,15 +382,26 @@ impl Source {
                         "oauth_creds.json"
                     }),
                 );
-                let file = path(
+                let mut file = path(
                     "STATUSLINE_FILE",
                     dir.join(if claude {
-                        "tokenmeter-usage.json"
+                        "quota-usage.json"
                     } else {
-                        "antigravity-cli/tokenmeter-usage.json"
+                        "antigravity-cli/quota-usage.json"
                     }),
                 );
                 let explicit = fields.contains_key("STATUSLINE_FILE");
+                // 兼容旧版状态栏脚本写出的 tokenmeter-usage.json（仅在未显式配置且新文件不存在时回退）。
+                if !explicit && !file.is_file() {
+                    let legacy = dir.join(if claude {
+                        crate::settings::LEGACY_STATUSLINE_FILE.to_string()
+                    } else {
+                        format!("antigravity-cli/{}", crate::settings::LEGACY_STATUSLINE_FILE)
+                    });
+                    if legacy.is_file() {
+                        file = legacy;
+                    }
+                }
                 let mode = value(&fields, "ANTIGRAVITY_SOURCE");
                 let selected = !claude && matches!(mode, "cli" | "desktop");
                 let automatic = !claude && !explicit && !fields.contains_key("MAGPIE_USER");
@@ -589,7 +600,7 @@ impl Source {
                     Client::builder()
                         .https_only(true)
                         .redirect(reqwest::redirect::Policy::none())
-                        .user_agent("TokenMeter")
+                        .user_agent("Quota")
                         .timeout(Duration::from_secs(15))
                         .connect_timeout(Duration::from_secs(if openai { 8 } else { 4 })),
                 )
@@ -920,7 +931,7 @@ fn deepseek(client: &Client, fields: &Fields, r: &mut Reading) -> Result<()> {
     Ok(())
 }
 
-/// Quota `Snapshot` → TokenMeter `Reading`：`used_percent` 换算为 `remaining = 100 - used`。
+/// Quota `Snapshot` → `Reading`：`used_percent` 换算为 `remaining = 100 - used`。
 pub fn reading_from_snapshot(snapshot: &crate::quota::types::Snapshot, provider: &str) -> Reading {
     let status = match snapshot.status {
         crate::quota::types::Status::Ok => "ok",

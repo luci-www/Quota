@@ -288,7 +288,7 @@ fn notify_account(app: &AppHandle, account: &Account, message: String, edit: boo
     let _ = app
         .notification()
         .builder()
-        .title(format!("TokenMeter · {}", account.provider))
+        .title(format!("Quota · {}", account.provider))
         .body(message)
         .extra("account", &account.id)
         .extra("revision", &account.revision)

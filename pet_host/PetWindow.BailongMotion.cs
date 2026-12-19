@@ -6,7 +6,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
 
-namespace TokenMeter.Pet;
+namespace Quota.Pet;
 
 internal sealed partial class PetWindow
 {

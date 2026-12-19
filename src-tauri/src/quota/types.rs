@@ -1,6 +1,6 @@
 //! 统一数据契约（v1，M1-01）。
 //!
-//! 字段命名沿用 TokenMeter 的 `snake_case`（与现有 prefs / Reading 序列化一致），
+//! 字段命名沿用 Quota 的 `snake_case`（与现有 prefs / Reading 序列化一致），
 //! 文本字段（plan / label / summary 等）约定为：**若值存在于 `src/messages.json` 则按 i18n key 渲染，否则按字面量展示**。
 
 use serde::{Deserialize, Serialize};
@@ -79,10 +79,10 @@ impl FieldSpec {
 
 /// 一条账户（持久化模型）。
 ///
-/// - `id`：32 位十六进制 UUID（与 TokenMeter `settings::id()` 一致），是凭据键的一部分，创建后不可变。
-/// - `revision`：凭据版本号，改凭据时生成新值并清理旧凭据键（沿用 TokenMeter 语义）。
+/// - `id`：32 位十六进制 UUID（与 Quota `settings::id()` 一致），是凭据键的一部分，创建后不可变。
+/// - `revision`：凭据版本号，改凭据时生成新值并清理旧凭据键（沿用 Quota 语义）。
 /// - `fields`：**仅公开字段**；敏感字段的值只在 Windows 凭据管理器里，读凭据用 `providers::load_secret_fields`。
-/// - `pinned` / `background`：沿用 TokenMeter（置顶展示 / 后台继续采集）。
+/// - `pinned` / `background`：沿用 Quota（置顶展示 / 后台继续采集）。
 /// - `profile`：账户档案标记。true 表示该账户拥有独立的登录档案目录（独立浏览器 / WebView profile），
 ///   与普通账户隔离；同一 provider 下允许存在多个账户（`id` 不同即独立账户）。
 /// - `order`：列表展示次序（小在前；0 视为未设置）。
@@ -132,8 +132,8 @@ impl WindowStatus {
 
 /// 一条额度窗口（`used_percent` 为**已用百分比**，0..=100，允许超过 100 表示超额）。
 ///
-/// 融合说明：TokenMeter `Window.remaining`（剩余百分比）换算为 `used_percent = 100 - remaining`；
-/// TokenMeter `Window.remaining_history` 属于监控层采样，不进 Provider 契约（由 monitor/DB 派生）。
+/// 融合说明：Quota `Window.remaining`（剩余百分比）换算为 `used_percent = 100 - remaining`；
+/// Quota `Window.remaining_history` 属于监控层采样，不进 Provider 契约（由 monitor/DB 派生）。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct QuotaWindow {
@@ -210,7 +210,7 @@ impl Status {
 
 /// 统一错误码（冻结）。
 ///
-/// 序列化为 SCREAMING_SNAKE_CASE，与 TokenMeter `providers.rs` 的稳定错误码字符串对齐
+/// 序列化为 SCREAMING_SNAKE_CASE，与 Quota `providers.rs` 的稳定错误码字符串对齐
 /// （`NOT_CONFIGURED`、`AUTH_EXPIRED`、`PERMISSION_DENIED`、`RATE_LIMITED`、`NETWORK_TIMEOUT`、
 /// `NETWORK_ERROR`、`SERVER_ERROR`、`HTTP_ERROR`、`INVALID_RESPONSE`、`API_ERROR`），
 /// 并吸收 QuotaPanel 浏览器类错误（见 `HUMAN_VERIFICATION_REQUIRED`、`BROWSER_UNAVAILABLE`）。
@@ -265,7 +265,7 @@ impl ErrorCode {
         }
     }
 
-    /// HTTP 状态码 → 错误码（与 TokenMeter `request()` 的映射一致）。
+    /// HTTP 状态码 → 错误码（与 Quota `request()` 的映射一致）。
     pub fn from_status(status: u16) -> Self {
         match status {
             401 => Self::AuthExpired,
@@ -315,7 +315,7 @@ impl std::error::Error for ProviderError {}
 /// 融合后的额度快照（Reading / Snapshot 二合一，冻结）。
 ///
 /// - `windows` / `balances` / `stats` / `plan` / `summary` / `status`：来自 QuotaPanel 的展示模型；
-/// - `unlimited` / `warning` / `balance` / `currency` / `metrics` / `quota_source`：来自 TokenMeter `Reading`，
+/// - `unlimited` / `warning` / `balance` / `currency` / `metrics` / `quota_source`：来自 Quota `Reading`，
 ///   供现有 9 家本机登录 provider 与既有图表/圆环平滑过渡；新 provider 可只填前者。
 /// - `stale` / `error`：由监控层（monitor）在查询失败但保留上次成功数据时置位；`Provider::query` 本身
 ///   只返回 `Ok(未过期)` 或 `Err(错误)`，不返回 stale 快照。

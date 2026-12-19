@@ -1,4 +1,4 @@
-//! Antigravity 桌面端与 CLI 自行管理登录，TokenMeter 只请求用量与会员等级。
+//! Antigravity 桌面端与 CLI 自行管理登录，Quota 只请求用量与会员等级。
 use crate::providers::{read, text, timestamp, Reading};
 use chrono::Utc;
 use serde_json::{json, Value};

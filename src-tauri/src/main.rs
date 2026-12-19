@@ -1,4 +1,5 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// 始终使用 Windows 子系统（仅测试构建保留控制台），避免 debug 构建弹出命令行窗口。
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 mod pet;
 mod pet_import;
 use pet::{import_pet_host, change_pet, pet_state, SharedHosts};
@@ -251,7 +252,7 @@ async fn prepare_details(app: AppHandle) -> Result<(), String> {
             "ring-details",
             tauri::WebviewUrl::App("index.html#ring-details".into()),
         )
-        .title("TokenMeter")
+        .title("Quota")
         .inner_size(360., 170.)
         .decorations(false)
         .transparent(true)
@@ -346,7 +347,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     let exit = MenuItem::with_id(app, "exit", "退出", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &toggle, &sync, &settings, &exit])?;
     app.manage(TrayItems([open, toggle, sync, settings, exit]));
-    TrayIconBuilder::with_id("tokenmeter")
+    TrayIconBuilder::with_id("quota")
         .icon(app.default_window_icon().unwrap().clone())
         .tooltip("Quota")
         .menu(&menu)
@@ -421,9 +422,9 @@ fn main() {
     let smoke = std::env::args().any(|a| a == "--smoke-test");
     // 与 1.x 共用互斥量，阻止不同版本并发写同一数据目录。
     let name: Vec<_> = if smoke {
-        format!("Local\\TokenMeter.Smoke.{}\0", std::process::id())
+        format!("Local\\Quota.Smoke.{}\0", std::process::id())
     } else {
-        "Local\\TokenSpider.SingleInstance\0".into()
+        "Local\\Quota.SingleInstance\0".into()
     }
     .encode_utf16()
     .collect();
@@ -444,7 +445,7 @@ fn main() {
             config: Default::default(),
         })
     } else {
-        settings::Store::open().expect("无法打开 TokenMeter 设置")
+        settings::Store::open().expect("无法打开 Quota 设置")
     };
     crate::quota::runtime::init(store.dir.clone());
     let result = tauri::Builder::default()
@@ -555,7 +556,7 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("TokenMeter startup failed");
+        .expect("Quota startup failed");
     result.run(move |app, event| {
         if matches!(event, tauri::RunEvent::Exit) {
             pet::stop(app);

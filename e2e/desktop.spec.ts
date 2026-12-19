@@ -1319,7 +1319,7 @@ test('悬浮球和细环各自保留位置，展开面板并切换样式时不�
   const pos = () => page.evaluate(() => (window as any).bounds)
   const saved = () =>
     page.evaluate(() =>
-      ['floating', 'rail'].map((key) => localStorage.getItem('tokenmeter.window.' + key)),
+      ['floating', 'rail'].map((key) => localStorage.getItem('quota.window.' + key)),
     )
   await expect.poll(pos).toMatchObject({ width: 88, x: 1796 })
   await move(410, 200)

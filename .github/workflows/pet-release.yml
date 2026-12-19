@@ -54,17 +54,17 @@ jobs:
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ github.ref_name }}
-          name: TokenMeter Pet ${{ github.ref_name }}
+          name: Quota Pet ${{ github.ref_name }}
           draft: false
           prerelease: ${{ steps.metadata.outputs.prerelease }}
           make_latest: false
           body_path: release-notes/${{ github.ref_name }}.md
           fail_on_unmatched_files: true
           files: |
-            dist-pet/TokenMeter-Pet-v*-x64.zip
-            dist-pet/TokenMeter-Pet-Host-v*-x64.zip
-            dist-pet/TokenMeter-Pet-vup-v*-x64.zip
-            dist-pet/TokenMeter-Pet-whale-v*-x64.zip
-            dist-pet/TokenMeter-Pet-bailong-v*-x64.zip
+            dist-pet/Quota-Pet-v*-x64.zip
+            dist-pet/Quota-Pet-Host-v*-x64.zip
+            dist-pet/Quota-Pet-vup-v*-x64.zip
+            dist-pet/Quota-Pet-whale-v*-x64.zip
+            dist-pet/Quota-Pet-bailong-v*-x64.zip
             dist-pet/extension.json
             dist-pet/SHA256SUMS.txt

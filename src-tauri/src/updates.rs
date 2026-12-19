@@ -55,7 +55,7 @@ fn client() -> Result<Client> {
     crate::proxy::Setting::resolve()
         .apply(
             Client::builder()
-                .user_agent("TokenMeter")
+                .user_agent("Quota")
                 .https_only(true)
                 .connect_timeout(Duration::from_secs(6))
                 .timeout(Duration::from_secs(180))
@@ -135,7 +135,10 @@ fn hash_file(path: &Path) -> Result<String> {
 }
 fn installed_hash() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
-    let receipt = fs::read_to_string(exe.parent()?.join(".tokenmeter-install-receipt")).ok()?;
+    let dir = exe.parent()?;
+    let receipt = [".quota-install-receipt", ".tokenmeter-install-receipt"]
+        .iter()
+        .find_map(|name| fs::read_to_string(dir.join(name)).ok())?;
     let mut lines = receipt.lines();
     if lines.next()? != VERSION {
         return None;
@@ -193,7 +196,7 @@ impl Release {
     fn info(&self, client: &Client) -> Result<Info> {
         let version = self.version(false).ok_or("主版本无效")?;
         let current = Version::parse(VERSION).map_err(|_| "本机版本无效")?;
-        let name = format!("TokenMeter-Setup-v{version}-x64.exe");
+        let name = format!("Quota-Setup-v{version}-x64.exe");
         let size = self.asset(&name)?.size;
         let hash = self.hash(client, &name)?;
         let newer = version > current
@@ -328,7 +331,9 @@ pub async fn install_update(
         }
         let exe = std::env::current_exe().map_err(|_| "无法定位主程序")?;
         let target = exe.parent().ok_or("无法识别安装目录")?;
-        if !target.join(".tokenmeter-install-receipt").is_file() {
+        if !target.join(".quota-install-receipt").is_file()
+            && !target.join(".tokenmeter-install-receipt").is_file()
+        {
             return Err("开发版请使用安装包更新".into());
         }
         fs::create_dir_all(&root).map_err(|_| "更新目录不可用")?;
@@ -338,13 +343,13 @@ pub async fn install_update(
             .tempdir_in(root)
             .map_err(|_| "更新目录不可用")?;
         let dir = temp.path();
-        let name = format!("TokenMeter-Setup-v{version}-x64.exe");
+        let name = format!("Quota-Setup-v{version}-x64.exe");
         let setup = release.download(&client, &app, dir, &name, &hash)?;
         if hash_file(&setup)? != hash {
             return Err("安装包校验失败".into());
         }
         Command::new(&setup)
-            .args(["/SILENT", "/NORESTART", "/TOKENMETERUPDATE"])
+            .args(["/SILENT", "/NORESTART", "/QUOTAUPDATE"])
             .arg(format!("/DIR={}", target.display()))
             .spawn()
             .map_err(|_| "安装程序无法启动")?;
@@ -366,7 +371,7 @@ pub fn pet_download(
     let client = client()?;
     let r = latest(&client, true, preview)?;
     let version = r.version(true).ok_or("桌宠版本无效")?;
-    let name = format!("TokenMeter-Pet-{role}-v{version}-x64.zip");
+    let name = format!("Quota-Pet-{role}-v{version}-x64.zip");
     let hash = r.hash(&client, &name)?;
     Ok((r.download(&client, app, dir, &name, &hash)?, version))
 }

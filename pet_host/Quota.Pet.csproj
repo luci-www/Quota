@@ -8,7 +8,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
-    <AssemblyName>TokenMeter.Pet</AssemblyName>
+    <AssemblyName>Quota.Pet</AssemblyName>
     <!-- 核心源码随本仓库维护，避免构建使用下载缓存而遗漏贡献者的修改。 -->
     <VPetSourceRoot Condition="'$(VPetSourceRoot)' == ''">$(MSBuildThisFileDirectory)..\third_party\VPet</VPetSourceRoot>
   </PropertyGroup>

@@ -69,7 +69,7 @@ const shape = computed(() => (rail.value ? railOutline(width.value, shapeHeight.
 const outline = computed(() => shape.value.map(([x, y]) => x * 100 + '% ' + y * 100 + '%').join(','))
 // 细环和悬浮球的宽高差异很大，不能让切换样式覆盖另一种样式的停靠坐标。
 const positionKey = computed(() =>
-  rail.value ? 'tokenmeter.window.rail' : 'tokenmeter.window.floating',
+  rail.value ? 'quota.window.rail' : 'quota.window.floating',
 )
 const order = ref<Account>()
 let hideTimer: number
@@ -154,7 +154,7 @@ async function restore() {
   try {
     const raw = JSON.parse(
       localStorage.getItem(positionKey.value) ||
-        localStorage.getItem('tokenmeter.window.floating') ||
+        (localStorage.getItem('quota.window.floating') || localStorage.getItem('tokenmeter.window.floating')) ||
         '[]',
     )
     if (Array.isArray(raw) && raw.length === 2 && raw.every(Number.isFinite)) saved = raw

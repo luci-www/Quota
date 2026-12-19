@@ -273,7 +273,7 @@ pub fn start(app: AppHandle) {
                         let _ = app
                             .notification()
                             .builder()
-                            .title("TokenMeter")
+                            .title("Quota")
                             .body(body)
                             .show();
                     }

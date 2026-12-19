@@ -272,7 +272,7 @@ export function error(code: string) {
 }
 
 // 1.x 允许尚未连接的平台也显示快捷入口，不能为此创建空凭据或发起采集。
-const pinKey = 'tokenmeter.provider.shortcuts'
+const pinKey = 'quota.provider.shortcuts'
 function loadExtra(): string[] {
   try {
     const value = JSON.parse(localStorage.getItem(pinKey) || 'null')

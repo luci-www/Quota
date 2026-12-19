@@ -1,4 +1,4 @@
-"""Export only official Antigravity CLI quota fields for TokenMeter."""
+"""Export only official Antigravity CLI quota fields for Quota."""
 
 from __future__ import annotations
 
@@ -78,7 +78,7 @@ def make_snapshot(payload: Any, account_scope: str = "") -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=Path.home() / ".gemini" / "antigravity-cli" / "tokenmeter-usage.json")
+    parser.add_argument("--output", type=Path, default=Path.home() / ".gemini" / "antigravity-cli" / "quota-usage.json")
     parser.add_argument("--account-scope", default="", help="Optional account alias when the CLI omits email")
     args = parser.parse_args(argv)
     try:

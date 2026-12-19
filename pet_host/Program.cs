@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 
-namespace TokenMeter.Pet;
+namespace Quota.Pet;
 
 internal static class Program
 {

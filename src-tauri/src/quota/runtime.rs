@@ -105,7 +105,7 @@ pub fn catalog_entry(id: &str) -> Option<CatalogProvider> {
     registry().get(id).map(|p| entry(&p.info()))
 }
 
-/// 是否为 Quota 新增 provider（即不在 TokenMeter 旧 9 家清单里的内置 provider）。
+/// 是否为 Quota 新增 provider（即不在 Quota 旧 9 家清单里的内置 provider）。
 pub fn is_quota_provider(id: &str) -> bool {
     registry().get(id).is_some()
 }

@@ -18,10 +18,10 @@ const roles = computed(() => [
   { key: 'bailong', name: '小龙娘', icon: placeholder },
   { key: 'custom', name: installed.value?.custom_name || '自定义桌宠', icon: placeholder },
 ])
-const selected = ref(localStorage.getItem('tokenmeter.pet.default') || 'vpet')
+const selected = ref((localStorage.getItem('quota.pet.default') || localStorage.getItem('tokenmeter.pet.default')) || 'vpet')
 function selectRole(role: string) {
   selected.value = role
-  localStorage.setItem('tokenmeter.pet.default', role)
+  localStorage.setItem('quota.pet.default', role)
   save({ pets: [role, ...prefs.value.pets.slice(1)] })
 }
 function enable() {

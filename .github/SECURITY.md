@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Only the latest published TokenMeter version receives security updates. Please reproduce an issue on the latest release before reporting it when possible.
+Only the latest published Quota version receives security updates. Please reproduce an issue on the latest release before reporting it when possible.
 
 ## Reporting a vulnerability
 

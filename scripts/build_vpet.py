@@ -168,7 +168,7 @@ def stage_resources() -> dict:
     shutil.copy2(ROOT / "pet_host/whale.lps", pet / "whale.lps")
     shutil.copytree(ROOT / "pet_host/whale", pet / "whale", ignore=shutil.ignore_patterns("ffmpeg.exe", "FFMPEG-LICENSE.txt"))
     webms = sorted((pet / "whale" / "webm").glob("*.webm"))
-    converter = os.environ.get("TOKENMETER_BUILD_FFMPEG") or shutil.which("ffmpeg")
+    converter = os.environ.get("QUOTA_BUILD_FFMPEG") or shutil.which("ffmpeg")
     if webms and not converter:
         raise RuntimeError("FFmpeg is required to build the whale animation resources")
     animations = pet / "whale" / "apng"
@@ -266,7 +266,7 @@ def main() -> None:
         run(
             "dotnet",
             "publish",
-            "pet_host/TokenMeter.Pet.csproj",
+            "pet_host/Quota.Pet.csproj",
             "-c",
             "Release",
             "-r",
@@ -282,7 +282,7 @@ def main() -> None:
     report = stage_resources()
     write_dependency_notices()
     report["total_bytes"] = sum(p.stat().st_size for p in OUTPUT.rglob("*") if p.is_file())
-    if (OUTPUT / "TokenMeter.Pet.exe").is_file():
+    if (OUTPUT / "Quota.Pet.exe").is_file():
         # 源码运行使用最后一次成功构建；旁路构建不应让 main.py 继续启动旧宿主。
         active = ROOT / "build" / "vpet-active.json"
         temporary = active.with_suffix(".json.tmp")

@@ -9,7 +9,7 @@ using System.Windows.Controls;
 using VPet_Simulator.Core;
 using static VPet_Simulator.Core.GraphInfo;
 
-namespace TokenMeter.Pet;
+namespace Quota.Pet;
 
 internal sealed partial class PetWindow
 {

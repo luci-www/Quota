@@ -4,7 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 
-namespace TokenMeter.Pet;
+namespace Quota.Pet;
 
 internal sealed class QuotaWindow : Window
 {
@@ -20,7 +20,7 @@ internal sealed class QuotaWindow : Window
 
     public QuotaWindow(bool demo, Action openPanel, Action unpin, Action credits)
     {
-        Title = demo ? "TokenMeter 额度 · 演示数据" : "TokenMeter 额度";
+        Title = demo ? "Quota 额度 · 演示数据" : "Quota 额度";
         Width = 244;
         Height = 236;
         WindowStyle = WindowStyle.ToolWindow;

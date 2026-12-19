@@ -1,132 +1,36 @@
 <h1 align="center">Quota</h1>
-<p align="center"><strong>面向 Windows 的 AI 额度与用量桌面工具（开发中）</strong></p>
+<p align="center"><strong>面向 Windows 的本地优先 AI 额度与用量桌面工具</strong></p>
 
-> **仓库说明**：本仓库以 TokenMeter v2.0.3 为起点派生（MIT，见 `LICENSE` 与 `NOTICE`），
-> 后续陆续并入 QuotaPanel（Apache-2.0）的供应商接入、浏览器会话、自定义额度源与 Webhook 能力。
-> 下方 README 正文为上游 TokenMeter 的原始说明，界面截图与下载链接指向上游，尚未替换为 Quota 的内容。
+Quota 融合了两条上游思路：以 MIT 许可的 TokenMeter v2.0.3 为桌面外壳与本地统计起点，并入了
+QuotaPanel（Apache-2.0）的多供应商额度接入能力。上游归属与许可详见 `LICENSE` 与 `NOTICE`。
 
----
+## 功能
 
-<h1 align="center">TokenMeter</h1>
-<p align="center"><strong>适用于 Windows 的 AI 用量监控工具</strong></p>
+- **在线额度**：29 家供应商（API Key / Cookie / 浏览器会话 CDP / 自定义 JSON 映射），多账户与档案；敏感字段存 Windows 凭据管理器，额度历史存 SQLite。
+- **界面**：透明置顶主面板 460×612、悬浮球 / 贴边细环、托盘、Billing / Analytics / ActivityChart 图表。
+- **提醒**：桌面通知（低额度阈值、静默时段、恢复提醒）与 Webhook，支持平台公告、峰谷与消耗预测。
+- **本机统计**：16 家 CLI / 桌面端日志（Codex、Claude Code、Gemini CLI、Antigravity、Qwen Code、ZCode 桌面端/CLI、DeepSeek Harness、Qoder CN、CodeBuddy Code、Kimi、MiniMax、MiMo、TRAE、豆包 CLI、DeepCode），按日 / 项目 / 模型 / 分钟聚合、分页、Excel 导出。
+- **桌宠**：可选独立 WPF 宿主扩展；支持导入 DyberPet 主题素材 zip（自动转换为 APNG 动画角色）。
 
-<p align="center">
-  <a href="https://github.com/zensoku142/TokenMeter/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/zensoku142/TokenMeter?style=flat-square"></a>
-  <a href="https://github.com/zensoku142/TokenMeter/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/zensoku142/TokenMeter?style=flat-square"></a>
-  <a href="https://github.com/zensoku142/TokenMeter/releases"><img alt="Release Downloads" src="https://img.shields.io/github/downloads/zensoku142/TokenMeter/total?style=flat-square"></a>
-  <a href="https://github.com/zensoku142/TokenMeter/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/zensoku142/TokenMeter/ci.yml?branch=master&style=flat-square&label=CI"></a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/zensoku142/TokenMeter/releases/latest"><strong>下载 Windows 正式版</strong></a> ·
-  <a href="https://zensoku142.github.io/TokenMeter/">产品官网</a> ·
-  <a href="https://github.com/zensoku142/TokenMeter/releases">发布说明</a> ·
-  <a href="https://github.com/zensoku142/TokenMeter/discussions">反馈与讨论</a>
-</p>
-
-## TokenMeter v2.0.3 正式版
-
-在 Windows 桌面查看 AI 订阅额度、重置时间和 API 费用。收起面板后，用悬浮球查看当前额度，或用细环同时关注多个平台。
-
-<table>
-  <tr>
-    <th width="33%">订阅额度与 Token 预估</th>
-    <th width="33%">API 费用与分时用量</th>
-    <th width="33%">本机统计与筛选</th>
-  </tr>
-  <tr>
-    <td valign="top"><a href="site/assets/panel-light.webp"><img src="site/assets/panel-light.webp" alt="Codex 每周额度、剩余 Token 预估和年度热力图" width="320"></a></td>
-    <td valign="top"><a href="site/assets/panel-deepseek.webp"><img src="site/assets/panel-deepseek.webp" alt="DeepSeek 当日费用、账户余额和分时用量" width="320"></a></td>
-    <td valign="top"><a href="site/assets/panel-analytics.webp"><img src="site/assets/panel-analytics.webp" alt="本机统计按时间、项目和模型查看用量" width="320"></a></td>
-  </tr>
-</table>
-
-<p align="center">以上为 2.0 界面与演示数据，点击可查看原图。另见 <a href="site/assets/panel-dark.webp">深色面板</a> · <a href="site/assets/panel-token-speed.webp">输出速度</a> · <a href="site/assets/ball-light.png">悬浮球</a> · <a href="site/assets/light-ring.png">细环</a></p>
-
-[下载 2.0 正式版（Windows x64）](https://github.com/zensoku142/TokenMeter/releases/download/v2.0.3/TokenMeter-Setup-v2.0.3-x64.exe) · [查看发布说明和校验文件](https://github.com/zensoku142/TokenMeter/releases/tag/v2.0.3)
-
-支持 Windows 10 / 11 x64，需要 Microsoft Edge WebView2 Runtime。升级前请先退出托盘程序，备份数据目录，再运行安装包。首次启动会尝试导入旧版设置。
-
-### 使用方法
-
-主程序与 1.x 共用单实例锁。首次运行会识别已配置的平台。没有可用连接时会显示引导页，可直接打开本机统计。连接后点击悬浮窗或系统托盘图标打开主面板。关闭面板后继续在托盘运行，右键托盘菜单可以退出。
-
-- `Ctrl+K` 搜索和管理连接。固定控制快捷入口，后台开关控制非当前账户的采集。
-- `Ctrl+,` 打开设置。可调整主题、语言、悬浮窗、启动项、提醒、桌宠和更新通道。
-- `F5` 刷新当前平台或重新扫描本机日志。平台请求失败时显示对应账户的缓存和失败状态。
-- 平台面板的用量历史默认长期保存在本机。DeepSeek 和 MiMo 按月补取最近 365 天的可用数据，其他平台保留历次获取的记录。
-- 在「设置 → 系统与数据 → 数据存储」选择起止日期，可清除所有已缓存账户的面板记录。包含首尾两天，所选日期不会再次写入这些缓存。选中今天也会排除当天后续用量。平台账单、旧版历史及本机日志不受影响。
-- 右键悬浮窗打开菜单。悬浮球用滚轮调整大小，细环按住 Ctrl 滚动滚轮调整宽度，长按图标可拖动排序。
-
-### 数据来源
-
-| 来源 | 支持的读数 |
-| --- | --- |
-| Codex、Claude Code、Cursor | 本机登录、额度、重置时间，部分平台支持活动趋势 |
-| Gemini | Gemini CLI、Antigravity 桌面与 CLI、状态栏快照、Magpie |
-| DeepSeek、MiMo、NayutoAI | 余额、费用和 Token 用量，DeepSeek 官方 API Key 可单独查余额 |
-| OpenAI API | 指定组织的美元余额，与 Codex 订阅分开 |
-| WorkBuddy | 积分余额、每日消耗和模型排行 |
-
-本机统计支持 Codex、Claude Code、ZCode、Gemini CLI 和 Antigravity。按日期、项目、模型筛选，点击柱形查看分时明细，导出 Excel 汇总和明细。日志可能包含多个账户的请求，费用以平台账单为准。个人订阅和 API 计费不能混算。
-
-### 存储和隐私
-
-- Rust 读取旧版数据目录，在独立的 `tokenmeter-v2.json` 和 `monitor-v2.db` 中记录设置与缓存。旧版 `usage.db` 单独只读查询。
-- Windows 凭据管理器保存密钥。新版编辑连接时使用独立的凭据记录。桌宠只接收展示信息。
-- 迁移时请选择独立的空文件夹。下次启动时复制数据并校验 SQLite 数据库，保留原目录。1.x 继续使用原目录。
-- 主程序与桌宠独立更新。安装前核对 SHA256。校验值与附件来自同一发布源，无法替代代码签名。
-- 桌宠可按角色安装、更新、启用多个实例。鲸鱼娘素材仅限非商业使用。详见[桌宠开发说明](pet_host/README.md)和[来源与授权](pet_host/THIRD_PARTY_NOTICES.md)。
-
-### 开发环境
-
-主程序使用 Rust、Tauri 2、Vue 3 和 TypeScript，图表与悬浮窗使用本地 WebView2 渲染。可选桌宠使用独立的 C# 宿主。
-
-从源码运行还需要 Visual Studio C++ Build Tools、Windows SDK、Rust stable MSVC 和 Node.js 24。
+## 开发与测试
 
 ```powershell
-npm ci
-npm run tauri -- dev
-```
-
-### 测试和构建
-
-```powershell
-cargo test --manifest-path src-tauri/Cargo.toml --locked
-cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+# 前端
 npm run build
-npm test
-npm run audit:desktop
-npm run tauri -- build --debug --no-bundle -- --locked
-node scripts/package-desktop.mjs --smoke src-tauri/target/debug/TokenMeter.exe
+npx playwright test
+
+# Rust 后端
+cd src-tauri
+cargo test --offline
+cargo tauri build --debug --no-bundle -- --locked   # 产物 src-tauri/target/debug/Quota.exe
+
+# 桌宠宿主（离线扩展包）
+dotnet build pet_host\Quota.Pet.csproj -c Release
+powershell -File scripts\build_pet_local.ps1      # 产出 build/pet-host/Quota-Pet-Host-win-x64.zip
 ```
 
-Rust 测试使用合成响应和临时数据库。Playwright 测试使用本机 Chrome 和模拟的桌面调用，测试数据不会进入发布包。可执行文件的 `--smoke-test` 模式等待两个 WebView 都完成渲染，不加载真实用户配置，不访问平台账号。
+## 数据与兼容
 
-性能和宿主联调测试需要单独运行。扫描测试自动生成 100 个文件、2 万次请求。宿主测试需要先执行 `python scripts/build_release.py --stage pet` 构建完整包，在临时目录逐个启动三个角色并验证退出。
-
-```powershell
-cargo test --release --manifest-path src-tauri/Cargo.toml scan_performance -- --ignored --nocapture
-cargo test --manifest-path src-tauri/Cargo.toml packaged_host_roundtrip -- --ignored --nocapture
-```
-
-`npm run audit:desktop` 输出依赖树的公告，并检查哪些模块实际进入 WebView 产物。可另行执行 `npm audit` 检查完整开发依赖树。
-
-运行 `npm run package` 构建优化版并使用 Inno Setup 6 打包。可以使用 `ISCC` 环境变量指定编译器。可执行文件输出到 `dist/TokenMeter/`，安装程序和 `SHA256SUMS.txt` 输出到 `dist-installer/`。GitHub Actions 分别使用主程序标签 `vX.Y.Z` 和桌宠标签 `pet-vX.Y.Z`。发布说明在 [release-notes/](release-notes/)。
-
-### 连接与兼容性
-
-主程序的运行和打包均无需 Python。独立的桌宠资源构建和可选的状态栏快照脚本仍使用 Python。1.x 的实现可在 Git 历史中查看。
-
-- 多账户模式可以发现 CC Switch 托管的 Codex 账户。在设置中点击连接后，TokenMeter 尝试通过本机专用调试端口向 CC Switch 查询额度。已打开的 CC Switch 可能需要先从托盘退出，账户续期由 CC Switch 负责。
-- MiMo、WorkBuddy 和 DeepSeek 提供独立的网页登录窗口。完成登录后在连接页点击验证并保存。会话无法直接验证时可手动填写。NayutoAI 使用手动授权。
-- OpenAI API 可选「浏览器授权…」。登录后选择组织，等账单页显示余额，再回到连接页点击「验证并保存」。程序在本机保留独立的 WebView2 会话，刷新时读取账单页显示的余额。也可手动填写 Authorization 和 OpenAI-Organization。
-- DeepSeek 峰谷时段使用北京时间。Codex 社区重置提示默认关闭，启用后从 tibo.cc 读取公开消息。个人额度以实际刷新为准。
-- 在「设置 → 采集与提醒 → 提醒规则」中开启额度消耗预测。Codex 按近一小时的本机 Token 用量和同期额度变化估算，需要至少 10 分钟的连续样本和至少 2 个百分点的降幅。
-- Antigravity CLI（`agy`）为可选工具，需要单独安装并登录。
-
-## 许可与致谢
-
-TokenMeter 自有代码采用 [MIT License](LICENSE)。
-
-桌宠核心及默认角色、动画来源于 [LorisYounger/VPet](https://github.com/LorisYounger/VPet)，感谢上游作者及贡献者。核心采用 [Apache-2.0](third_party/VPet/LICENSE)；角色与动画版权归虚拟主播模拟器制作组所有，适用单独授权，不属于本项目的 MIT 授权范围。详见 [第三方声明](pet_host/THIRD_PARTY_NOTICES.md)。
+- 数据目录：`%APPDATA%\Quota`（`quota.json` + `quota.db` 等）；首次启动会把旧版 `TokenSpider` 目录与 `tokenmeter-v2.json` 自动迁移读取。
+- 凭据命名空间：Windows 凭据管理器 `Quota/v1/{account}/{revision}/{field}`。
+- 自动更新：构建时设置 `QUOTA_RELEASE_REPO=owner/name` 指向 GitHub Releases；未配置时更新与在线角色下载不可用。

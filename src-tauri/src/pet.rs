@@ -20,7 +20,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State};
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-const HOST: &str = "TokenMeter.Pet.exe";
+const HOST: &str = "Quota.Pet.exe";
 const ROLES: [&str; 4] = ["vpet", "whale", "bailong", "custom"];
 type Result<T> = std::result::Result<T, String>;
 fn folder(role: &str) -> &str {
@@ -46,19 +46,27 @@ fn manifest(root: &Path) -> Option<Value> {
             return None;
         }
     }
-    if ![
-        HOST,
-        "TokenMeter.Pet.dll",
-        "TokenMeter.Pet.deps.json",
-        "TokenMeter.Pet.runtimeconfig.json",
-        "VPet-Simulator.Core.dll",
-    ]
-    .iter()
-    .all(|f| root.join(f).is_file())
-    {
+    if !root.join("VPet-Simulator.Core.dll").is_file() {
+        return None;
+    }
+    // 同时接受 Quota 命名宿主与旧版 TokenMeter 命名宿主（升级兼容）。
+    let complete = |prefix: &str, exe: &str| {
+        root.join(exe).is_file()
+            && root.join(format!("{prefix}.dll")).is_file()
+            && root.join(format!("{prefix}.deps.json")).is_file()
+            && root.join(format!("{prefix}.runtimeconfig.json")).is_file()
+    };
+    if !complete("Quota.Pet", HOST) && !complete("TokenMeter.Pet", "TokenMeter.Pet.exe") {
         return None;
     }
     Some(data)
+}
+/// 宿主可执行文件：优先 Quota.Pet.exe，旧版安装回退 TokenMeter.Pet.exe。
+fn host_exe(root: &Path) -> Option<PathBuf> {
+    [HOST, "TokenMeter.Pet.exe"]
+        .into_iter()
+        .map(|name| root.join(name))
+        .find(|p| p.is_file())
 }
 fn installed(root: &Path) -> Vec<String> {
     if manifest(root).is_none() {
@@ -259,7 +267,8 @@ impl Instance {
             dir.join("vpet/instances").join(format!("{role}-{slot}"))
         };
         fs::create_dir_all(&path).map_err(|_| "桌宠数据目录不可用")?;
-        let mut command = Command::new(root.join(HOST));
+        let host = host_exe(&root).ok_or("桌宠宿主缺失，请重新导入桌宠扩展包")?;
+    let mut command = Command::new(host);
         command
             .current_dir(&root)
             .arg("--data-dir")
@@ -576,6 +585,25 @@ pub async fn import_pet_host(
         extract(Path::new(&path), &stage)?;
         let info = manifest(&stage).ok_or("桌宠扩展包不兼容或缺少宿主文件")?;
         let version = info["version"].as_str().unwrap_or("").to_string();
+        // 升级宿主时保留已导入的自定义角色资源（新包未自带 custom 时沿用旧 resources/pet）。
+        let old_res = root.join("resources").join("pet");
+        let new_res = stage.join("resources").join("pet");
+        fs::create_dir_all(&new_res).map_err(|_| "无法创建扩展目录")?;
+        if old_res.is_dir() && !new_res.join("custom.lps").is_file() {
+            for entry in walkdir::WalkDir::new(&old_res).follow_root_links(false) {
+                let entry = entry.map_err(|_| "读取旧角色失败")?;
+                let rel = entry.path().strip_prefix(&old_res).map_err(|_| "读取旧角色失败")?;
+                if rel.as_os_str().is_empty() {
+                    continue;
+                }
+                let target = new_res.join(rel);
+                if entry.file_type().is_dir() {
+                    fs::create_dir_all(&target).map_err(|_| "保留旧角色失败")?;
+                } else if entry.file_type().is_file() {
+                    fs::copy(entry.path(), &target).map_err(|_| "保留旧角色失败")?;
+                }
+            }
+        }
         replace(&dir, &stage, false)?;
         store.update(&app, |config| {
             let installed_roles = installed(&payload(&dir));
@@ -657,7 +685,7 @@ mod tests {
         let info: Value =
             serde_json::from_str(include_str!("../../pet_host/extension.json")).unwrap();
         let name = format!(
-            "TokenMeter-Pet-v{}-x64.zip",
+            "Quota-Pet-v{}-x64.zip",
             info["version"].as_str().unwrap()
         );
         let tmp = tempfile::tempdir().unwrap();

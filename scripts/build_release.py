@@ -15,14 +15,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 APP_VERSION = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
 PET_PROTOCOL = 1
-PET_RELEASE_ASSET_TEMPLATE = "TokenMeter-Pet-v{version}-x64.zip"
-PET_HOST_RELEASE_ASSET_TEMPLATE = "TokenMeter-Pet-Host-v{version}-x64.zip"
-PET_CHARACTER_ASSET_TEMPLATE = "TokenMeter-Pet-{character}-v{version}-x64.zip"
-PET_EXECUTABLE = "TokenMeter.Pet.exe"
+PET_RELEASE_ASSET_TEMPLATE = "Quota-Pet-v{version}-x64.zip"
+PET_HOST_RELEASE_ASSET_TEMPLATE = "Quota-Pet-Host-v{version}-x64.zip"
+PET_CHARACTER_ASSET_TEMPLATE = "Quota-Pet-{character}-v{version}-x64.zip"
+PET_EXECUTABLE = "Quota.Pet.exe"
 PACK_MANIFEST = "extension.json"
 REQUIRED_FILES = (
-    PET_EXECUTABLE, "TokenMeter.Pet.dll", "TokenMeter.Pet.deps.json",
-    "TokenMeter.Pet.runtimeconfig.json", "VPet-Simulator.Core.dll",
+    PET_EXECUTABLE, "Quota.Pet.dll", "Quota.Pet.deps.json",
+    "Quota.Pet.runtimeconfig.json", "VPet-Simulator.Core.dll",
 )
 CHARACTER_PATHS = {"vpet": "vup", "whale": "whale", "bailong": "bailong"}
 # 桌宠版本只来自自己的清单，普通主程序发版不会重新编号或构建扩展。
@@ -292,14 +292,14 @@ def main() -> None:
         build_pet_pack()
         return
     # 兼容已有打包命令。主程序构建由 Tauri 负责，桌宠独立发布仍然复用原版压缩包格式。
-    app = ROOT / "dist/TokenMeter/TokenMeter.exe"
+    app = ROOT / "dist/Quota/Quota.exe"
     if args.stage in ("all", "onedir"):
         npm = shutil.which("npm.cmd") or shutil.which("npm")
         if not npm:
-            raise FileNotFoundError("Node.js and npm are required to build TokenMeter")
+            raise FileNotFoundError("Node.js and npm are required to build Quota")
         subprocess.run([npm, "run", "tauri", "--", "build", "--no-bundle", "--", "--locked"], cwd=ROOT, check=True)
         app.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / "src-tauri/target/release/TokenMeter.exe", app)
+        shutil.copy2(ROOT / "src-tauri/target/release/Quota.exe", app)
         if args.with_vpet:
             build_pet_pack()
     if args.stage == "smoke":
@@ -307,7 +307,7 @@ def main() -> None:
     if args.stage in ("all", "installer"):
         subprocess.run(["node", "scripts/package-desktop.mjs"], cwd=ROOT, check=True)
     if args.stage == "checksums":
-        setup = ROOT / "dist-installer" / f"TokenMeter-Setup-v{APP_VERSION}-x64.exe"
+        setup = ROOT / "dist-installer" / f"Quota-Setup-v{APP_VERSION}-x64.exe"
         if setup.exists() or args.require_installer:
             setup.with_name("SHA256SUMS.txt").write_text(f"{_sha256(setup)} *{setup.name}\n", encoding="utf-8")
 

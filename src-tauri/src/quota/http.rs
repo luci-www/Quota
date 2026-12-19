@@ -8,9 +8,9 @@ use serde_json::Value;
 use std::io::Read;
 use std::time::Duration;
 
-/// 单次响应体上限（8 MB，与 TokenMeter `request()` 一致）。
+/// 单次响应体上限（8 MB，与 Quota `request()` 一致）。
 const MAX_BODY: u64 = 8 * 1024 * 1024;
-/// 网络错误后重试一次前的等待（与 TokenMeter `quota_request()` 一致）。
+/// 网络错误后重试一次前的等待（与 Quota `quota_request()` 一致）。
 const RETRY_DELAY: Duration = Duration::from_millis(500);
 
 fn client(timeout: Duration) -> Result<Client, ProviderError> {

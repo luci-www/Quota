@@ -6,7 +6,7 @@ using VPet_Simulator.Core;
 using static VPet_Simulator.Core.GraphInfo;
 using Mode = VPet_Simulator.Core.IGameSave.ModeType;
 
-namespace TokenMeter.Pet;
+namespace Quota.Pet;
 
 internal sealed partial class PetWindow
 {

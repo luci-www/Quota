@@ -1,28 +1,28 @@
 #ifndef MyAppVersion
   #define MyAppVersion "2.0.3"
 #endif
-#define MyAppName "TokenMeter"
-#define MyAppExeName "TokenMeter.exe"
+#define MyAppName "Quota"
+#define MyAppExeName "Quota.exe"
 ; 记录构建时的主程序摘要，安装文件被延迟替换时不能误记为已完成更新。
-#define MyAppExeSHA256 GetSHA256OfFile(AddBackslash(SourcePath) + "..\..\dist\TokenMeter\TokenMeter.exe")
+#define MyAppExeSHA256 GetSHA256OfFile(AddBackslash(SourcePath) + "..\..\dist\Quota\Quota.exe")
 
 [Setup]
 AppId={{6CF354B5-80AE-48BF-AFC5-890BDA5D8862}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppPublisher=zensoku142
-AppPublisherURL=https://github.com/zensoku142/TokenMeter
-AppSupportURL=https://github.com/zensoku142/TokenMeter/issues
-AppUpdatesURL=https://github.com/zensoku142/TokenMeter/releases
-DefaultDirName={localappdata}\Programs\TokenMeter
-DefaultGroupName=TokenMeter
+AppPublisher=Quota
+; 新仓库地址待定：按决策不保留上游外链。
+
+
+DefaultDirName={localappdata}\Programs\Quota
+DefaultGroupName=Quota
 PrivilegesRequired=lowest
 UsePreviousAppDir=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\..\dist-installer
-OutputBaseFilename=TokenMeter-Setup-v{#MyAppVersion}-x64
-SetupIconFile=..\..\assets\TokenMeter.ico
+OutputBaseFilename=Quota-Setup-v{#MyAppVersion}-x64
+SetupIconFile=..\..\assets\Quota.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2
 SolidCompression=yes
@@ -41,7 +41,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 ; 只安装 Tauri 已内嵌前端的主程序，保留旧版数据目录和独立扩展。
-Source: "..\..\dist\TokenMeter\TokenMeter.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\Quota\Quota.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
 ; 旧试用包误带入了第三方 ICU。普通覆盖安装不会删除遗留 DLL，必须清理这些精确路径，不能触碰 data。
@@ -51,12 +51,13 @@ Type: files; Name: "{app}\_internal\icu.dll"
 Type: files; Name: "{app}\_internal\icudt78.dll"
 
 [Icons]
-Name: "{userdesktop}\TokenMeter"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
-Name: "{group}\TokenMeter"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
-Name: "{group}\卸载 TokenMeter"; Filename: "{uninstallexe}"
+Name: "{userdesktop}\Quota"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{group}\Quota"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
+Name: "{group}\卸载 Quota"; Filename: "{uninstallexe}"
 
 [UninstallDelete]
-Type: files; Name: "{userstartup}\TokenMeter.lnk"
+Type: files; Name: "{userstartup}\Quota.lnk"
+Type: files; Name: "{app}\.quota-install-receipt"
 Type: files; Name: "{app}\.tokenmeter-install-receipt"
 
 [Run]
@@ -70,7 +71,7 @@ var
   ReceiptPath: String;
   ReceiptText: AnsiString;
 begin
-  ReceiptPath := ExpandConstant('{app}\.tokenmeter-install-receipt');
+  ReceiptPath := ExpandConstant('{app}\.quota-install-receipt');
   if CurStep = ssInstall then
     DeleteFile(ReceiptPath)
   else if CurStep = ssPostInstall then
@@ -101,7 +102,7 @@ begin
   Result := False;
   for I := 1 to ParamCount do
   begin
-    if CompareText(ParamStr(I), '/TOKENMETERUPDATE') = 0 then
+    if CompareText(ParamStr(I), '/QUOTAUPDATE') = 0 then
     begin
       Result := True;
       Exit;

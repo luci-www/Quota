@@ -71,7 +71,7 @@ def write_snapshot(path: Path, snapshot: dict[str, Any]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=Path.home() / ".claude" / "tokenmeter-usage.json")
+    parser.add_argument("--output", type=Path, default=Path.home() / ".claude" / "quota-usage.json")
     parser.add_argument(
         "--account-scope",
         default="",

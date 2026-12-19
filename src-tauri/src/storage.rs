@@ -17,9 +17,25 @@ pub struct Location {
     error: String,
 }
 fn pointer() -> Result<PathBuf> {
-    Ok(dirs::data_dir()
-        .ok_or("用户目录不可用")?
-        .join("TokenSpider/location-v2.json"))
+    let base = dirs::data_dir().ok_or("用户目录不可用")?;
+    let current = base.join("Quota/location-v2.json");
+    let legacy = base.join("TokenSpider/location-v2.json");
+    // 旧版目录指针迁移：首次加载时把 location-v2.json 搬到 Quota 目录。
+    if !current.exists() && legacy.is_file() {
+        if let Some(parent) = current.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if fs::rename(&legacy, &current).is_err() && current.exists() {
+            let _ = fs::remove_file(&legacy);
+        }
+    }
+    Ok(if current.exists() {
+        current
+    } else if legacy.is_file() {
+        legacy
+    } else {
+        current
+    })
 }
 fn save(path: &Path, state: &Location) -> Result<()> {
     let data = serde_json::to_vec_pretty(state).map_err(|_| "无法编码目录信息")?;
@@ -86,6 +102,7 @@ fn migrate(src: &Path, dest: &Path) -> Result<()> {
     let parent = dest.parent().ok_or("目标目录无效")?;
     let stage = tempfile::tempdir_in(parent).map_err(|_| "无法创建迁移临时目录")?;
     for name in [
+        "quota.json",
         "tokenmeter-v2.json",
         "usage.db",
         "monitor-v2.db",
@@ -116,8 +133,10 @@ fn migrate(src: &Path, dest: &Path) -> Result<()> {
             }
         }
     }
-    let settings =
-        fs::read(stage.path().join("tokenmeter-v2.json")).map_err(|_| "新版设置不存在")?;
+    let settings = ["quota.json", "tokenmeter-v2.json"]
+        .iter()
+        .find_map(|name| fs::read(stage.path().join(name)).ok())
+        .ok_or("新版设置不存在")?;
     serde_json::from_slice::<crate::settings::Config>(&settings)
         .map_err(|_| "配置完整性校验失败")?;
     // 发布前再次以 remove_dir 确认目标仍为空。迁移失败时始终保留源目录。
@@ -193,7 +212,7 @@ mod tests {
         let db = Connection::open(dir.join("usage.db")).unwrap();
         db.execute_batch("PRAGMA journal_mode=WAL;CREATE TABLE t(n);INSERT INTO t VALUES(7);")
             .unwrap();
-        let file = dir.join("tokenmeter-v2.json");
+        let file = dir.join("quota.json");
         fs::write(
             &file,
             serde_json::to_vec(&crate::settings::Config::default()).unwrap(),

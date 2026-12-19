@@ -50,10 +50,10 @@ def validate_reference(site_dir: Path, page: Path, value: str, errors: list[str]
         return
     if value.startswith("#"):
         return
-    if value.startswith("/TokenMeter/"):
-        target = site_dir / value.removeprefix("/TokenMeter/")
+    if value.startswith("/Quota/"):
+        target = site_dir / value.removeprefix("/Quota/")
     elif value.startswith("/"):
-        errors.append(f"{page}: root-relative URL is not /TokenMeter/-safe: {value!r}")
+        errors.append(f"{page}: root-relative URL is not /Quota/-safe: {value!r}")
         return
     else:
         target = page.parent / parsed.path

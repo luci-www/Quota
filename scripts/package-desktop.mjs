@@ -13,7 +13,7 @@ function smoke(exe) {
   // Release 使用 Windows 子系统，显式等待进程退出，超时也视为失败。
   run(resolve(exe), ['--smoke-test'], {
     timeout: 45000,
-    env: { ...process.env, TOKENMETER_E2E_DISABLE_CREDENTIALS: '1' },
+    env: { ...process.env, QUOTA_E2E_DISABLE_CREDENTIALS: '1' },
   })
 }
 
@@ -23,10 +23,10 @@ if (process.argv[2] === '--smoke') {
   const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
   const cargoVersion = readFileSync('src-tauri/Cargo.toml', 'utf8').match(/^version = "(.+)"$/m)?.[1]
   if (cargoVersion !== version) throw new Error('Version mismatch between Cargo and npm')
-  const dir = 'dist/TokenMeter'
+  const dir = 'dist/Quota'
   mkdirSync(dir, { recursive: true })
-  const exe = join(dir, 'TokenMeter.exe')
-  copyFileSync('src-tauri/target/release/TokenMeter.exe', exe)
+  const exe = join(dir, 'Quota.exe')
+  copyFileSync('src-tauri/target/release/Quota.exe', exe)
   smoke(exe)
   const compiler =
     [
@@ -34,8 +34,8 @@ if (process.argv[2] === '--smoke') {
       join(process.env['ProgramFiles(x86)'] || '', 'Inno Setup 6', 'ISCC.exe'),
       join(process.env.LOCALAPPDATA || '', 'Programs', 'Inno Setup 6', 'ISCC.exe'),
     ].find((file) => file && existsSync(file)) || 'ISCC.exe'
-  run(compiler, ['/DMyAppVersion=' + version, 'packaging/installer/TokenMeter.iss'])
-  const name = 'TokenMeter-Setup-v' + version + '-x64.exe'
+  run(compiler, ['/DMyAppVersion=' + version, 'packaging/installer/Quota.iss'])
+  const name = 'Quota-Setup-v' + version + '-x64.exe'
   const hash = createHash('sha256')
     .update(readFileSync(join('dist-installer', name)))
     .digest('hex')

@@ -11,7 +11,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 
-namespace TokenMeter.Pet;
+namespace Quota.Pet;
 
 internal sealed class WhaleBalanceCardWindow : Window
 {

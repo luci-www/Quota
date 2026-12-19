@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter, State};
 
 type Values = BTreeMap<String, String>;
 pub type Shared = Arc<Store>;
-/// TokenMeter 旧版 9 家（本机登录 / 平台接口的既有实现）。
+/// 旧版 9 家（本机登录 / 平台接口的既有实现）。
 pub const PROVIDERS: [&str; 9] = [
     "codex",
     "claude",
@@ -501,7 +501,8 @@ fn legacy(dir: &Path) -> Config {
                 .is_some_and(|d| d.join("Cursor/User/globalStorage/state.vscdb").is_file()),
             "claude" => {
                 p.roots["claude"].join(".credentials.json").is_file()
-                    || p.roots["claude"].join("tokenmeter-usage.json").is_file()
+                    || p.roots["claude"].join("quota-usage.json").is_file()
+                    || p.roots["claude"].join(LEGACY_STATUSLINE_FILE).is_file()
             }
             "antigravity" => {
                 crate::google_local::hub(&p.roots["antigravity"]).is_some()
@@ -510,7 +511,11 @@ fn legacy(dir: &Path) -> Config {
                         .is_some_and(|d| d.join(".config/magpie/quotas.json").is_file())
                     || p.roots["antigravity"].join("oauth_creds.json").is_file()
                     || p.roots["antigravity"]
-                        .join("antigravity-cli/tokenmeter-usage.json")
+                        .join("antigravity-cli/quota-usage.json")
+                        .is_file()
+                    || p.roots["antigravity"]
+                        .join("antigravity-cli")
+                        .join(LEGACY_STATUSLINE_FILE)
                         .is_file()
             }
             _ => false,
@@ -611,16 +616,34 @@ fn legacy(dir: &Path) -> Config {
     config
 }
 
+/// 新版配置文件与历史配置兼容常量。
+const CONFIG_FILE: &str = "quota.json";
+const LEGACY_CONFIG_FILE: &str = "tokenmeter-v2.json";
+pub(crate) const LEGACY_STATUSLINE_FILE: &str = "tokenmeter-usage.json";
 pub struct Store {
     pub dir: PathBuf,
     pub config: Mutex<Config>,
 }
 impl Store {
     pub fn open() -> Result<Shared, String> {
-        let roaming = dirs::data_dir()
-            .ok_or("无法定位用户目录")?
-            .join("TokenSpider");
-        let location = read_json(&roaming.join("location.json")).unwrap_or_default();
+        let base = dirs::data_dir().ok_or("无法定位用户目录")?;
+        let roaming = base.join("Quota");
+        let legacy_roaming = base.join("TokenSpider");
+        // 旧版目录整体迁移为 Quota（同盘直接重命名；失败时回退读取旧目录，不丢数据）。
+        if !roaming.exists() && legacy_roaming.exists() {
+            let _ = fs::rename(&legacy_roaming, &roaming);
+        }
+        let active = if roaming.exists() {
+            roaming.clone()
+        } else {
+            legacy_roaming
+        };
+        let location = read_json(&active.join("location.json")).unwrap_or_default();
+        let has_config = |p: &PathBuf| {
+            p.join(CONFIG_FILE).is_file()
+                || p.join(LEGACY_CONFIG_FILE).is_file()
+                || p.join("config.json").is_file()
+        };
         let installed = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|p| p.join("data")))
@@ -629,25 +652,24 @@ impl Store {
             .as_str()
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
-            .or_else(|| {
-                installed.clone().filter(|p| {
-                    p.join("tokenmeter-v2.json").is_file() || p.join("config.json").is_file()
-                })
-            })
+            .or_else(|| installed.clone().filter(|p| has_config(p)))
             .unwrap_or_else(|| {
-                if roaming.join("tokenmeter-v2.json").exists()
-                    || roaming.join("config.json").exists()
-                {
-                    roaming.clone()
+                if has_config(&active) {
+                    active.clone()
                 } else {
-                    installed.unwrap_or(roaming)
+                    installed.unwrap_or(roaming.clone())
                 }
             });
         let dir = crate::storage::resolve(dir)?;
         fs::create_dir_all(&dir).map_err(|_| "数据目录不可写")?;
-        let path = dir.join("tokenmeter-v2.json");
+        let path = dir.join(CONFIG_FILE);
+        let legacy_path = dir.join(LEGACY_CONFIG_FILE);
         let mut config: Config = if path.exists() {
-            serde_json::from_value(read_json(&path).ok_or("无法读取 2.0 设置")?)
+            serde_json::from_value(read_json(&path).ok_or("无法读取 Quota 设置")?)
+                .map_err(|_| "设置格式不兼容，请保留原文件")?
+        } else if legacy_path.exists() {
+            // 从旧版配置迁移：读取旧文件，后续保存写入 quota.json。
+            serde_json::from_value(read_json(&legacy_path).ok_or("无法读取旧版设置")?)
                 .map_err(|_| "设置格式不兼容，请保留原文件")?
         } else {
             legacy(&dir)
@@ -696,7 +718,7 @@ impl Store {
         Ok(store)
     }
     fn save(&self, value: &Config) -> Result<(), String> {
-        let path = self.dir.join("tokenmeter-v2.json");
+        let path = self.dir.join(CONFIG_FILE);
         let tmp = path.with_extension("json.tmp");
         let data = serde_json::to_vec_pretty(value).map_err(|_| "设置序列化失败")?;
         if data.len() > 1024 * 1024 {
@@ -741,10 +763,19 @@ fn autostart(enabled: bool) -> Result<(), String> {
         .map_err(|_| "无法访问启动项")?;
     let path = std::env::current_exe().map_err(|_| "无法定位程序")?;
     if enabled {
-        run.set_value("TokenMeter", &format!("\"{}\"", path.display()))
+        run.set_value("Quota", &format!("\"{}\"", path.display()))
             .map_err(|_| "无法保存启动项")?;
-    } else if let Err(e) = run.delete_value("TokenMeter") {
-        if e.kind() != std::io::ErrorKind::NotFound {
+        let _ = run.delete_value("TokenMeter");
+    } else {
+        let mut failed = false;
+        for name in ["Quota", "TokenMeter"] {
+            if let Err(e) = run.delete_value(name) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    failed = true;
+                }
+            }
+        }
+        if failed {
             return Err("无法取消启动项".into());
         }
     }

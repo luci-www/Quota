@@ -480,7 +480,7 @@ pub async fn export_usage(
             .dialog()
             .file()
             .add_filter("Excel", &["xlsx"])
-            .set_file_name("TokenMeter.xlsx")
+            .set_file_name("Quota.xlsx")
             .blocking_save_file()
         else {
             return Ok(false);
@@ -755,7 +755,7 @@ mod tests {
                 at: 1700000000000 + i * 1000,
                 provider: if i == 0 { "zcode" } else { "codex" }.into(),
                 model: "sample".into(),
-                project: if i == 1 { "unrelated" } else { "TokenMeter" }.into(),
+                project: if i == 1 { "unrelated" } else { "Quota" }.into(),
                 input: 80,
                 read: 20,
                 output: 20,
@@ -764,7 +764,7 @@ mod tests {
             }));
         }
         let mut filter = Filter {
-            project: "meter".into(),
+            project: "uot".into(),
             group: "model".into(),
             ..Default::default()
         };

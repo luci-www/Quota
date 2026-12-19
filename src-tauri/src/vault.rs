@@ -3,6 +3,7 @@ use sha2::{Digest, Sha256};
 use std::{ptr, slice};
 use windows_sys::Win32::Security::Credentials::*;
 
+// 旧版分块密文的键前缀，需保留以兼容历史读取。
 const CHUNKS: &str = "TokenMeter:chunks-v1:";
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain([0]).collect()

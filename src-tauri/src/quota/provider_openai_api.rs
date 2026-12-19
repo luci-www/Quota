@@ -1,4 +1,4 @@
-//! OpenAI API 组织近 30 天消耗（移植自 QuotaPanel `provider_openai.go`，ID 为 `openai-api` 以区别于 TokenMeter 的 `openai`）。
+//! OpenAI API 组织近 30 天消耗（移植自 QuotaPanel `provider_openai.go`，ID 为 `openai-api` 以区别于 Quota 的 `openai`）。
 
 use crate::quota::http::get_json;
 use crate::quota::i18n::text;

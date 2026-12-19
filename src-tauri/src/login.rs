@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 pub mod openai;
 
-const AGENT:&str="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36 TokenMeter";
+const AGENT:&str="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36";
 struct Site {
     dashboard: &'static str,
     usage: &'static str,
@@ -68,7 +68,7 @@ pub async fn start_login(app: AppHandle, provider: String) -> Result<(), String>
         label,
         WebviewUrl::External(site.dashboard.parse().map_err(|_| "登录地址无效")?),
     )
-    .title(format!("TokenMeter · {provider}"))
+    .title(format!("Quota · {provider}"))
     .inner_size(980., 720.)
     .center()
     .incognito(true)
