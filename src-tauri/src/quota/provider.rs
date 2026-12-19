@@ -171,6 +171,29 @@ impl Registry {
 pub fn builtin() -> Registry {
     let mut registry = Registry::new();
     registry.register(&crate::quota::provider_openrouter::OPENROUTER);
+    crate::quota::provider_alibaba_coding::register(&mut registry);
+    crate::quota::provider_browser::register(&mut registry);
+    crate::quota::provider_chutes::register(&mut registry);
+    crate::quota::provider_clinepass::register(&mut registry);
+    crate::quota::provider_codebuff::register(&mut registry);
+    crate::quota::provider_commandcode::register(&mut registry);
+    crate::quota::provider_copilot::register(&mut registry);
+    crate::quota::provider_custom::register(&mut registry);
+    crate::quota::provider_devin::register(&mut registry);
+    crate::quota::provider_devpass::register(&mut registry);
+    crate::quota::provider_factory::register(&mut registry);
+    crate::quota::provider_grok::register(&mut registry);
+    crate::quota::provider_ibmbob::register(&mut registry);
+    crate::quota::provider_kimi::register(&mut registry);
+    crate::quota::provider_kimicode::register(&mut registry);
+    crate::quota::provider_minimax::register(&mut registry);
+    crate::quota::provider_openai_api::register(&mut registry);
+    crate::quota::provider_opencode::register(&mut registry);
+    crate::quota::provider_opendesign::register(&mut registry);
+    crate::quota::provider_qwen_cloud::register(&mut registry);
+    crate::quota::provider_synthetic::register(&mut registry);
+    crate::quota::provider_warp::register(&mut registry);
+    crate::quota::provider_zai::register(&mut registry);
     registry
 }
 
