@@ -229,7 +229,7 @@ const ringText = computed(() => {
   return entries
 })
 function hint(a?: Account) {
-  if (!a) return 'TokenMeter'
+  if (!a) return 'Quota'
   const info = status(a)?.data
   return [
     name(a),

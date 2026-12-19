@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod pet;
-use pet::{change_pet, pet_state, SharedHosts};
+mod pet_import;
+use pet::{import_pet_host, change_pet, pet_state, SharedHosts};
 mod updates;
 use updates::{cancel_download, check_update, install_update};
 mod monitor;
@@ -233,11 +234,13 @@ fn provider_home(provider: String) -> Result<(), String> {
 }
 #[tauri::command]
 fn project_home() -> Result<(), String> {
+    // 决策：新仓库/开源待定，不保留上游 TokenMeter 项目主页外链。
+    return Err("项目主页将在新仓库发布后提供".into());
+    #[allow(unreachable_code)]
     std::process::Command::new("explorer.exe")
-        .arg("https://github.com/zensoku142/TokenMeter")
         .spawn()
         .map(|_| ())
-        .map_err(|_| "无法打开项目主页".into())
+        .map_err(|_| "无法打开平台页面".into())
 }
 // 只有细环第一次悬停才创建详情窗口。独立窗口不改变细环的吸附位置或鼠标命中范围。
 #[tauri::command]
@@ -336,7 +339,7 @@ fn toggle_window(app: &AppHandle) {
     }
 }
 fn tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "打开 TokenMeter", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "打开 Quota", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", "显示/隐藏", true, None::<&str>)?;
     let sync = MenuItem::with_id(app, "refresh", "立即刷新", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
@@ -345,7 +348,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     app.manage(TrayItems([open, toggle, sync, settings, exit]));
     TrayIconBuilder::with_id("tokenmeter")
         .icon(app.default_window_icon().unwrap().clone())
-        .tooltip("TokenMeter")
+        .tooltip("Quota")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -493,6 +496,8 @@ fn main() {
                 cancel_download,
                 pet_state,
                 change_pet,
+                import_pet_host,
+                pet_import::import_dyberpet_pet,
                 quota::commands::quota_catalog,
                 quota::commands::quota_test_connection,
                 quota::commands::quota_browser_open,

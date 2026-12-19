@@ -40,6 +40,7 @@ internal sealed partial class PetWindow : Window, IController
     private GraphCore? defaultGraph;
     private GraphCore? whaleGraph;
     private GraphCore? bailongGraph;
+    private GraphCore? customGraph;
     private readonly Dictionary<GraphCore, Task> animationWarmTasks = new();
     private string character = "vpet";
     private bool switchingCharacter;
@@ -55,6 +56,7 @@ internal sealed partial class PetWindow : Window, IController
     private MenuItem? defaultCharacterMenuItem;
     private MenuItem? whaleCharacterMenuItem;
     private MenuItem? bailongCharacterMenuItem;
+    private MenuItem? customCharacterMenuItem;
     private bool closing;
     private bool ready;
     private bool visible = true;
@@ -66,7 +68,7 @@ internal sealed partial class PetWindow : Window, IController
     private int size = 220;
     private readonly Dictionary<string, int> modelSizes = new(StringComparer.Ordinal);
     // 小龙娘在画布中占比更大，允许缩到 80；原有角色仍保留 160 的下限。
-    private int MinimumPetSize => character == "bailong" ? 80 : 160;
+    private int MinimumPetSize => character is "bailong" or "custom" ? 80 : 160;
     private int ctrlWheelRemainder;
     private DateTime lastCtrlWheelAt;
     private JsonElement? pendingUsage;
@@ -81,7 +83,7 @@ internal sealed partial class PetWindow : Window, IController
         this.smoke = smoke;
         this.captureDirectory = captureDirectory;
         this.fixedCharacter = fixedCharacter;
-        Title = "TokenMeter · VPet 精简版";
+        Title = "Quota · VPet 精简版";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;
@@ -113,7 +115,7 @@ internal sealed partial class PetWindow : Window, IController
         // 旧布局可能指向已单独删除的角色；启动时回退到仍安装的角色。
         if (fixedCharacter == null &&
             !File.Exists(Path.Combine(resources, "pet", CharacterFile(character))))
-            character = new[] { "vpet", "whale", "bailong" }.FirstOrDefault(candidate =>
+            character = new[] { "vpet", "whale", "bailong", "custom" }.FirstOrDefault(candidate =>
                 File.Exists(Path.Combine(resources, "pet", CharacterFile(candidate)))) ?? "vpet";
         // 角色确定后再应用尺寸边界；固定小龙娘实例不能先被旧角色的 160 下限截断。
         if (modelSizes.TryGetValue(character, out int savedModelSize)) size = savedModelSize;
@@ -165,6 +167,7 @@ internal sealed partial class PetWindow : Window, IController
             defaultGraph?.Dispose();
             whaleGraph?.Dispose();
             bailongGraph?.Dispose();
+            customGraph?.Dispose();
             whaleCatalog?.Dispose();
         };
     }
@@ -178,9 +181,11 @@ internal sealed partial class PetWindow : Window, IController
             graph = await LoadCharacterGraph(character);
             if (character == "whale") whaleGraph = graph;
             else if (character == "bailong") bailongGraph = graph;
+            else if (character == "custom") customGraph = graph;
             else defaultGraph = graph;
-            if (character == "whale") Title = "TokenMeter · 鲸鱼娘";
-            else if (character == "bailong") Title = "TokenMeter · 小龙娘";
+            if (character == "whale") Title = "Quota · 鲸鱼娘";
+            else if (character == "bailong") Title = "Quota · 小龙娘";
+            else if (character == "custom") Title = "Quota · " + CustomPetName();
             if (closing) { graph.Dispose(); return; }
             pet = new PetMain(new GameCore { Controller = this, Graph = graph, Save = save });
             // 原版事件计时器混合了睡眠和养成逻辑；改用宿主计时器仅触发走动与待机动作。
@@ -279,6 +284,22 @@ internal sealed partial class PetWindow : Window, IController
 
     private static string CharacterFile(string selected) => selected == "vpet" ? "vup.lps" : selected + ".lps";
 
+    /// 已导入的 DyberPet 主题显示名（`custom/theme.json` 的 `name`，缺失回退「自定义桌宠」）。
+    private string CustomPetName()
+    {
+        try
+        {
+            var theme = Path.Combine(resources, "pet", "custom", "theme.json");
+            if (File.Exists(theme))
+                using (var doc = JsonDocument.Parse(File.ReadAllText(theme)))
+                    if (doc.RootElement.TryGetProperty("name", out var name) &&
+                        name.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(name.GetString()))
+                        return name.GetString()!;
+        }
+        catch (Exception) { }
+        return "自定义桌宠";
+    }
+
     private Task<GraphCore> LoadCharacterGraph(string selected)
     {
         string file = CharacterFile(selected);
@@ -376,7 +397,7 @@ internal sealed partial class PetWindow : Window, IController
         pet.SetMoveMode(false, false, 1200000);
         try
         {
-            var next = selected == "whale" ? whaleGraph : selected == "bailong" ? bailongGraph : defaultGraph;
+            var next = selected == "whale" ? whaleGraph : selected == "bailong" ? bailongGraph : selected == "custom" ? customGraph : defaultGraph;
             if (next == null)
             {
                 next = await LoadCharacterGraph(selected);
@@ -385,6 +406,7 @@ internal sealed partial class PetWindow : Window, IController
                 catch { next.Dispose(); throw; }
                 if (selected == "whale") whaleGraph = next;
                 else if (selected == "bailong") bailongGraph = next;
+                else if (selected == "custom") customGraph = next;
                 else defaultGraph = next;
             }
             PauseNotifications();
@@ -412,8 +434,9 @@ internal sealed partial class PetWindow : Window, IController
             Width = Height = size;
             // 自主动作池属于当前图池，切换模型后不能继续消耗上一角色的动作名。
             remainingAutonomousChoices.Clear();
-            Title = selected == "whale" ? "TokenMeter · 鲸鱼娘" :
-                selected == "bailong" ? "TokenMeter · 小龙娘" : "TokenMeter · VPet 精简版";
+            Title = selected == "whale" ? "Quota · 鲸鱼娘" :
+                selected == "bailong" ? "Quota · 小龙娘" :
+                selected == "custom" ? "Quota · " + CustomPetName() : "Quota · VPet 精简版";
             if (manualDockedEdge is bool edge && !TrySnapPetToEdge(edge)) pet.DisplayToNomal();
             else if (manualDockedEdge == null) pet.DisplayToNomal();
             ResumeNotifications();
@@ -506,10 +529,23 @@ internal sealed partial class PetWindow : Window, IController
             bailongCharacterMenuItem.Click += (_, _) => _ = ChangeCharacterAsync("bailong");
             characters.Items.Add(bailongCharacterMenuItem);
         }
+        if ((fixedCharacter == null || fixedCharacter == "custom") &&
+            File.Exists(Path.Combine(resources, "pet", "custom.lps")))
+        {
+            var preview = Path.Combine(resources, "pet", "custom", "anim", "a000.png");
+            if (File.Exists(preview))
+            {
+                customCharacterMenuItem = new MenuItem { Header = CharacterHeader(CustomPetName(),
+                    new BitmapImage(new Uri(preview))), IsCheckable = true };
+                customCharacterMenuItem.Click += (_, _) => _ = ChangeCharacterAsync("custom");
+                characters.Items.Add(customCharacterMenuItem);
+            }
+        }
         characters.SubmenuOpened += (_, _) => {
             if (defaultCharacterMenuItem != null) defaultCharacterMenuItem.IsChecked = character == "vpet";
             if (whaleCharacterMenuItem != null) whaleCharacterMenuItem.IsChecked = character == "whale";
             if (bailongCharacterMenuItem != null) bailongCharacterMenuItem.IsChecked = character == "bailong";
+            if (customCharacterMenuItem != null) customCharacterMenuItem.IsChecked = character == "custom";
         };
         var addPet = new MenuItem { Header = "再开一只桌宠" };
         if (File.Exists(Path.Combine(resources, "pet", "vup.lps")))
@@ -531,6 +567,12 @@ internal sealed partial class PetWindow : Window, IController
             item.Click += (_, _) => Request("add_pet_bailong");
             addPet.Items.Add(item);
         }
+        if (File.Exists(Path.Combine(resources, "pet", "custom.lps")))
+        {
+            var item = new MenuItem { Header = CustomPetName() };
+            item.Click += (_, _) => Request("add_pet_custom");
+            addPet.Items.Add(item);
+        }
         Add("关闭这只桌宠", () => Request("close_pet"));
         displaySourcesMenu = new MenuItem { Header = "显示来源" };
         petMenu.Items.Add(displaySourcesMenu);
@@ -545,11 +587,11 @@ internal sealed partial class PetWindow : Window, IController
             SaveState();
         });
         autonomyMenuItem.IsCheckable = true;
-        Add("TokenMeter 设置", () => Request("open_settings"));
+        Add("Quota 设置", () => Request("open_settings"));
         Add("返回悬浮球", () => Request("disable_pet"));
         petMenu.Items.Add(new Separator());
         Add("萝莉斯来源与授权", ShowCredits);
-        Add("退出 TokenMeter", () => Request("quit"));
+        Add("退出 Quota", () => Request("quit"));
         petMenu.Opened += (_, _) => {
             CancelAutonomousSequence();
             CancelWhaleChain();
@@ -839,17 +881,17 @@ internal sealed partial class PetWindow : Window, IController
             LoadNotificationPreferences(data.RootElement);
             // 设置页可在首次启动前只保存角色；其余布局字段继续使用默认值。
             if (data.RootElement.TryGetProperty("character", out var savedCharacter) &&
-                savedCharacter.ValueKind == JsonValueKind.String && savedCharacter.GetString() is "whale" or "bailong")
+                savedCharacter.ValueKind == JsonValueKind.String && savedCharacter.GetString() is "whale" or "bailong" or "custom")
                 character = savedCharacter.GetString()!;
             if (data.RootElement.TryGetProperty("x", out var savedX)) Left = savedX.GetDouble();
             if (data.RootElement.TryGetProperty("y", out var savedY)) Top = savedY.GetDouble();
             if (data.RootElement.TryGetProperty("size", out var savedSize))
                 size = savedSize.GetInt32();
             if (data.RootElement.TryGetProperty("modelSizes", out var savedSizes) && savedSizes.ValueKind == JsonValueKind.Object)
-                foreach (string model in new[] { "vpet", "whale", "bailong" })
+                foreach (string model in new[] { "vpet", "whale", "bailong", "custom" })
                     if (savedSizes.TryGetProperty(model, out var savedModelSize) &&
                         savedModelSize.ValueKind == JsonValueKind.Number && savedModelSize.TryGetInt32(out int previousSize))
-                        modelSizes[model] = Math.Clamp(previousSize, model == "bailong" ? 80 : 160, 320);
+                        modelSizes[model] = Math.Clamp(previousSize, model is "bailong" or "custom" ? 80 : 160, 320);
             // 旧布局只有通用 size；首次升级时把它保留给布局中记录的角色。
             if (!modelSizes.ContainsKey(character)) modelSizes[character] = Math.Clamp(size, MinimumPetSize, 320);
             allowMove = !data.RootElement.TryGetProperty("allowMove", out var autonomous) || autonomous.GetBoolean();
@@ -962,7 +1004,7 @@ internal sealed partial class PetWindow : Window, IController
             graph.FindGraph("eat", AnimatType.Single, save.Mode) == null;
         checks["noBottomToolbar"] = !pet!.UIGrid.Children.Contains(pet.ToolBar) && pet.DefaultClickAction == null;
         var expectedMenu = new List<string> { "查看用量面板", "显示额度气泡", "额度气泡展示", "额度气泡样式", "额度随机间隔", "喝水提醒", "休息提醒",
-            "角色", "再开一只桌宠", "关闭这只桌宠", "显示来源", "自主活动", "TokenMeter 设置", "返回悬浮球", "萝莉斯来源与授权", "退出 TokenMeter" };
+            "角色", "再开一只桌宠", "关闭这只桌宠", "显示来源", "自主活动", "Quota 设置", "返回悬浮球", "萝莉斯来源与授权", "退出 Quota" };
         if (whaleCharacterMenuItem != null) expectedMenu.Insert(11, "鲸鱼娘动作");
         if (bailongCharacterMenuItem != null) expectedMenu.Insert(whaleCharacterMenuItem != null ? 12 : 11, "小龙娘动作");
         checks["contextMenuActions"] = petMenu!.Items.OfType<MenuItem>().Select(item => item.Header.ToString())
@@ -1002,7 +1044,8 @@ internal sealed partial class PetWindow : Window, IController
         await Task.Delay(150);
         await RunCloudChecks(checks, output);
         await RunNotificationChecks(checks, output);
-        await RunAutonomyChecks(checks, output);
+        // 自定义（DyberPet 转换）角色没有内置自治动作图，跳过自治动作专项断言。
+        if (character != "custom") await RunAutonomyChecks(checks, output);
         if (quota?.ActualWidth > 0) Capture(quota, Path.Combine(output, "quota.png"));
         SaveState();
         checks["noGrowthChanges"] = !EnableFunction && save.Strength == strengthBefore &&

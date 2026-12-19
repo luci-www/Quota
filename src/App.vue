@@ -305,7 +305,7 @@ onMounted(async () => {
   watch(() => prefs.value.glass, refreshSurface, { immediate: true })
   await listen<string>('pet_error', (e) => notify(e.payload))
   watchEffect(() => {
-    const titles = ['打开 TokenMeter', '显示/隐藏', '刷新', '设置', '退出'].map(t)
+    const titles = ['打开 Quota', '显示/隐藏', '刷新', '设置', '退出'].map(t)
     void invoke('localize_tray', { titles }).catch(notify)
   })
   if (prefs.value.updates) void checkUpdates(true)

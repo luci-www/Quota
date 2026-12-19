@@ -17,8 +17,10 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, State};
 
-const API: &str = "https://api.github.com/repos/zensoku142/TokenMeter/releases";
-const RELEASES: &str = "https://github.com/zensoku142/TokenMeter/releases/download";
+// 新仓库尚未建立：通过编译期环境变量 QUOTA_RELEASE_REPO="owner/name" 注入；未配置时更新/桌宠在线下载返回明确提示。
+const REPO: &str = match option_env!("QUOTA_RELEASE_REPO") { Some(repo) => repo, None => "" };
+const API: &str = "";
+const RELEASES: &str = "";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 static BUSY: Mutex<()> = Mutex::new(());
 static CANCELLED: AtomicBool = AtomicBool::new(false);
@@ -80,8 +82,12 @@ fn client() -> Result<Client> {
         .map_err(|_| "无法初始化下载服务".into())
 }
 fn latest(client: &Client, pet: bool, preview: bool) -> Result<Release> {
+    if REPO.is_empty() {
+        return Err("尚未配置 GitHub 发布仓库（构建时设置 QUOTA_RELEASE_REPO=owner/name）".into());
+    }
+    let api = format!("https://api.github.com/repos/{REPO}/releases");
     let response = client
-        .get(API)
+        .get(api)
         .query(&[("per_page", 100)])
         .timeout(Duration::from_secs(15))
         .send()
@@ -160,7 +166,7 @@ impl Release {
         }
         let mut text = String::new();
         client
-            .get(format!("{RELEASES}/{}/SHA256SUMS.txt", self.tag_name))
+            .get(format!("https://github.com/{REPO}/releases/download/{}/SHA256SUMS.txt", self.tag_name))
             .timeout(Duration::from_secs(15))
             .send()
             .and_then(|r| r.error_for_status())
@@ -219,7 +225,7 @@ impl Release {
             return Err("发布附件大小异常".into());
         }
         let mut res = client
-            .get(format!("{RELEASES}/{}/{name}", self.tag_name))
+            .get(format!("https://github.com/{REPO}/releases/download/{}/{name}", self.tag_name))
             .send()
             .and_then(|r| r.error_for_status())
             .map_err(|_| "下载失败，请检查网络连接")?;

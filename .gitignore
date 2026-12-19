@@ -69,3 +69,6 @@ design-qa.md
 /node_modules/
 /src-tauri/target/
 /src-tauri/gen/
+
+# M4 本地构建临时输出（宿主验证等）
+/scratch_out/

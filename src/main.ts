@@ -13,5 +13,5 @@ start()
   )
   .catch((error) => {
     notify(error)
-    document.getElementById('app')!.textContent = 'TokenMeter 初始化失败，请重新打开应用。'
+    document.getElementById('app')!.textContent = 'Quota 初始化失败，请重新打开应用。'
   })

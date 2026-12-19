@@ -792,7 +792,7 @@ pub fn save_preferences(app: AppHandle, store: State<Shared>, patch: Value) -> R
             || p.pets.len() > 36
             || p.pets
                 .iter()
-                .any(|r| !matches!(r.as_str(), "vpet" | "whale" | "bailong"))
+                .any(|r| !matches!(r.as_str(), "vpet" | "whale" | "bailong" | "custom"))
             || !(5..=86400).contains(&p.interval)
             || !(72..=124).contains(&p.size)
             || !(1..=50).contains(&p.threshold)

@@ -7,15 +7,17 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { Check, Download, Minus, Plus, RefreshCw, Trash2 } from '@lucide/vue'
 import { notify, prefs, save } from '../state'
 import { update, checking, checkUpdates } from '../updates'
+import { open } from '@tauri-apps/plugin-dialog'
 // Quota：按决策不内置任何角色动画素材，角色素材由使用者自行上传 zip 安装。
 // 角色列表中的图标统一用中性占位图，取代上游的角色预览图。
 import placeholder from '../../assets/pet/placeholder.svg'
 defineProps<{ pets: boolean }>()
-const roles = [
+const roles = computed(() => [
   { key: 'vpet', name: '萝莉斯', icon: placeholder },
   { key: 'whale', name: '鲸鱼娘', icon: placeholder },
   { key: 'bailong', name: '小龙娘', icon: placeholder },
-]
+  { key: 'custom', name: installed.value?.custom_name || '自定义桌宠', icon: placeholder },
+])
 const selected = ref(localStorage.getItem('tokenmeter.pet.default') || 'vpet')
 function selectRole(role: string) {
   selected.value = role
@@ -29,7 +31,54 @@ function enable() {
       installed.value.roles.includes(selected.value) ? selected.value : installed.value.roles[0],
     )
 }
-const installed = ref<{ roles: string[]; version: string; active: boolean }>()
+const installed = ref<{ roles: string[]; version: string; active: boolean; custom_name?: string }>()
+/// 导入 DyberPet 主题素材（zip）：后端转换成本工具 WPF 桌宠的 custom 角色（APNG 动画）。
+async function importDyberpet() {
+  try {
+    const picked = await open({
+      title: '选择 DyberPet 主题素材包（zip）',
+      multiple: false,
+      filters: [{ name: 'DyberPet 主题（zip）', extensions: ['zip'] }],
+    })
+    if (!picked || Array.isArray(picked)) return
+    busy.value = 'custom'
+    progress.value = 100
+    const result = await invoke<{ name: string; animations: number; frames: number; bytes: number }>(
+      'import_dyberpet_pet',
+      { path: picked },
+    )
+    await reload()
+    selectRole('custom')
+    notify(
+      `已导入「${result.name}」：${result.animations} 段动作 / ${result.frames} 帧（${(result.bytes / 1048576).toFixed(1)} MB）`,
+    )
+  } catch (e) {
+    notify(String(e))
+  } finally {
+    busy.value = ''
+  }
+}
+/// 导入本地桌宠扩展包（zip，独立 WPF 宿主，不联网下载）。
+async function importHost() {
+  try {
+    const picked = await open({
+      title: '选择桌宠扩展包（zip）',
+      multiple: false,
+      filters: [{ name: '桌宠扩展包（zip）', extensions: ['zip'] }],
+    })
+    if (!picked || Array.isArray(picked)) return
+    busy.value = 'host'
+    progress.value = 100
+    const ver = await invoke<string>('import_pet_host', { path: picked })
+    await reload()
+    selectRole('custom')
+    notify(`桌宠扩展已安装 v${ver}`)
+  } catch (e) {
+    notify(String(e))
+  } finally {
+    busy.value = ''
+  }
+}
 const version = ref('')
 const confirm = ref('')
 const busy = ref('')
@@ -146,15 +195,15 @@ async function install() {
           }}<button :title="t('新增实例')" :disabled="downloading" @click="adjust(role.key, true)">
             <Plus />
           </button>
-          <button :title="t('更新角色')" :disabled="downloading" @click="change(role.key)">
+          <button :title="t(role.key === 'custom' ? '更新素材' : '更新角色')" :disabled="downloading" @click="role.key === 'custom' ? importDyberpet() : change(role.key)">
             <RefreshCw />
           </button>
           <button :title="t('移除角色')" :disabled="downloading" @click="change(role.key, true)">
             <Trash2 />{{ confirm === role.key ? t('确认删除') : '' }}
           </button>
         </div>
-        <button class="outline push" v-else :disabled="downloading" @click="change(role.key)">
-          {{ t('安装') }}
+        <button class="outline push" v-else :disabled="downloading" @click="role.key === 'custom' ? importDyberpet() : change(role.key)">
+          {{ t(role.key === 'custom' ? '导入素材' : '安装') }}
         </button>
         <button
           class="outline"
@@ -176,6 +225,10 @@ async function install() {
       <div class="between">
         {{ t('当前版本') }}<span>{{ installed?.version || t('未安装') }}</span>
       </div>
+      <button class="outline push" :disabled="downloading" @click="importHost">
+        <Download />{{ t('导入桌宠扩展包（zip）') }}
+      </button>
+      <small>{{ t('选择独立 WPF 桌宠宿主 zip 离线安装；角色素材请在上方「自定义桌宠」导入 DyberPet 主题包。') }}</small>
       <label
         >{{ t('更新通道')
         }}<select
@@ -224,11 +277,8 @@ async function install() {
       </div>
     </section>
     <section class="card">
-      <h2>TokenMeter</h2>
-      <p>{{ t('如果 TokenMeter 对你有帮助，欢迎在 GitHub 点个 Star，帮助更多人发现它。') }}</p>
-      <button class="outline push" @click="invoke('project_home').catch(notify)">
-        {{ t('GitHub 项目主页') }}
-      </button>
+      <h2>Quota</h2>
+      <p>{{ t('本地优先的 Windows 用量与额度面板：29 家在线额度源、16 家本机 CLI 统计与可选的 WPF 桌宠扩展。') }}</p>
     </section>
   </template>
   <div v-if="busy" class="toast row">

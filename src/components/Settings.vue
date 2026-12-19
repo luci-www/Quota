@@ -35,7 +35,7 @@ type Flag = { [K in keyof Preferences]-?: Preferences[K] extends boolean ? K : n
 const behavior: [Flag, string, string][] = [
   ['edge_hide', '贴边自动隐藏', '靠近屏幕边缘时隐藏悬浮球'],
   ['counterclockwise', '周额度环逆时针', '开启后逆时针显示周额度，关闭时顺时针显示'],
-  ['autostart', '开机自动运行', '登录 Windows 后启动 TokenMeter'],
+  ['autostart', '开机自动运行', '登录 Windows 后启动 Quota'],
 ]
 const floatingControls = computed(() =>
   prefs.value.floating === 'light_ring' ? behavior.filter(([key]) => key !== 'edge_hide') : behavior,

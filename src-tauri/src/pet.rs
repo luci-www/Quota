@@ -21,7 +21,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 const HOST: &str = "TokenMeter.Pet.exe";
-const ROLES: [&str; 3] = ["vpet", "whale", "bailong"];
+const ROLES: [&str; 4] = ["vpet", "whale", "bailong", "custom"];
 type Result<T> = std::result::Result<T, String>;
 fn folder(role: &str) -> &str {
     if role == "vpet" {
@@ -73,6 +73,12 @@ fn installed(root: &Path) -> Vec<String> {
         })
         .map(String::from)
         .collect()
+}
+pub(crate) fn payload_dir(dir: &Path) -> PathBuf {
+    payload(dir)
+}
+pub(crate) fn host_installed(dir: &Path) -> bool {
+    manifest(&payload(dir)).is_some()
 }
 fn payload(dir: &Path) -> PathBuf {
     dir.join("extensions/vpet")
@@ -165,6 +171,9 @@ fn replace(dir: &Path, stage: &Path, remove_all: bool) -> Result<()> {
 fn change(app: &AppHandle, dir: &Path, role: &str, remove: bool, preview: bool) -> Result<()> {
     if !ROLES.contains(&role) {
         return Err("未知角色".into());
+    }
+    if role == "custom" && !remove {
+        return Err("自定义桌宠请通过「导入 dyberpet 素材」安装".into());
     }
     let root = payload(dir);
     validate_path(&root)?;
@@ -363,7 +372,7 @@ impl Instance {
                     self.last.clear();
                 }
                 action @ ("disable_pet" | "close_pet" | "add_pet_vpet" | "add_pet_whale"
-                | "add_pet_bailong") => {
+                | "add_pet_bailong" | "add_pet_custom") => {
                     let store = app.state::<Shared>();
                     let _ = store.update(app, |state| {
                         let list = &mut state.prefs.pets;
@@ -415,7 +424,7 @@ impl Instance {
         let reset = self.balance_scope != scope;
         self.balance_scope = scope;
         let mut body = usage(
-            account.map(|a| a.provider.as_str()).unwrap_or("TokenMeter"),
+            account.map(|a| a.provider.as_str()).unwrap_or("Quota"),
             status.as_ref(),
             config,
         );
@@ -504,6 +513,7 @@ pub struct PetState {
     roles: Vec<String>,
     version: String,
     active: bool,
+    custom_name: String,
 }
 #[tauri::command]
 pub fn pet_state(store: State<Shared>, hosts: State<SharedHosts>) -> PetState {
@@ -514,6 +524,7 @@ pub fn pet_state(store: State<Shared>, hosts: State<SharedHosts>) -> PetState {
             .and_then(|v| v["version"].as_str().map(String::from))
             .unwrap_or_default(),
         active: hosts.running.lock().unwrap().values().any(|p| p.ready),
+        custom_name: crate::pet_import::custom_theme_name(&store.dir),
     }
 }
 #[tauri::command]
@@ -542,6 +553,41 @@ pub async fn change_pet(
     .await
     .map_err(|_| "操作失败")?
 }
+/// 导入本地桌宠扩展包（zip，独立 WPF 宿主）：校验清单后整体替换 `extensions/vpet`，并清理已不存在的角色。
+#[tauri::command]
+pub async fn import_pet_host(
+    app: AppHandle,
+    store: State<'_, Shared>,
+    hosts: State<'_, SharedHosts>,
+    path: String,
+) -> Result<String> {
+    let (store, hosts) = (store.inner().clone(), hosts.inner().clone());
+    let dir = store.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lock = hosts.busy.try_lock().map_err(|_| "桌宠正在更新")?;
+        hosts.running.lock().unwrap().clear();
+        let _ = app.emit("pet_active", false);
+        let root = payload(&dir);
+        let parent = root.parent().ok_or("桌宠目录异常")?;
+        fs::create_dir_all(parent).map_err(|_| "无法创建扩展目录")?;
+        let tmp = tempfile::tempdir_in(parent).map_err(|_| "无法创建临时目录")?;
+        let stage = tmp.path().join("stage");
+        fs::create_dir_all(&stage).map_err(|_| "无法创建扩展目录")?;
+        extract(Path::new(&path), &stage)?;
+        let info = manifest(&stage).ok_or("桌宠扩展包不兼容或缺少宿主文件")?;
+        let version = info["version"].as_str().unwrap_or("").to_string();
+        replace(&dir, &stage, false)?;
+        store.update(&app, |config| {
+            let installed_roles = installed(&payload(&dir));
+            config.prefs.pets.retain(|r| installed_roles.contains(r));
+            Ok(())
+        })?;
+        Ok(version)
+    })
+    .await
+    .map_err(|_| "操作失败".to_string())?
+}
+
 pub fn stop(app: &AppHandle) {
     let hosts = app.state::<SharedHosts>();
     hosts

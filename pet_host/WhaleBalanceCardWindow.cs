@@ -45,7 +45,7 @@ internal sealed class WhaleBalanceCardWindow : Window
 
     internal WhaleBalanceCardWindow(Action openPanel)
     {
-        Title = "TokenMeter · 鲸鱼娘余额卡片";
+        Title = "Quota · 鲸鱼娘余额卡片";
         Width = 146;
         // 额外透明高度只供扣除提示上飘；卡片本体仍保持 140 × 35。
         Height = 94;

@@ -69,7 +69,7 @@ internal sealed class QuotaCloudWindow : Window
 
     public QuotaCloudWindow(bool demo, Action openPanel)
     {
-        Title = "TokenMeter · 额度气泡";
+        Title = "Quota · 额度气泡";
         Width = BaseWidth;
         Height = BaseHeight;
         WindowStyle = WindowStyle.None;
