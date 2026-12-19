@@ -87,6 +87,66 @@ pub async fn start_login(app: AppHandle, provider: String) -> Result<(), String>
     });
     Ok(())
 }
+/// 解析 DeepSeek 平台 localStorage["userToken"]：可能是纯字符串令牌，也可能是
+/// `{"value":"<token>","__version":"0"}`（或二次 JSON 字符串）包装。
+pub(crate) fn parse_deepseek_token(raw: &str) -> Option<String> {
+    let mut current = raw.trim().to_string();
+    for _ in 0..3 {
+        if current.is_empty() {
+            return None;
+        }
+        if current.starts_with('{') {
+            let v: serde_json::Value = serde_json::from_str(&current).ok()?;
+            current = v["value"].as_str()?.trim().to_string();
+        } else if current.starts_with('"') && current.ends_with('"') && current.len() >= 2 {
+            current = serde_json::from_str::<String>(&current).ok()?.trim().to_string();
+        } else {
+            break;
+        }
+    }
+    (!current.is_empty() && !current.contains(char::is_whitespace)).then_some(current)
+}
+
+/// 在登录窗口页面的 localStorage 中读取指定键（仅 Windows WebView2 实现）。
+#[cfg(target_os = "windows")]
+fn read_local_storage(window: &tauri::WebviewWindow, key: &str) -> Result<String, String> {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let key_js = serde_json::to_string(key).map_err(|_| "读取登录会话失败")?;
+    let script = format!("(function(){{try{{return String(localStorage.getItem({key_js})||'');}}catch(e){{return '';}}}})()");
+    let (tx, rx) = mpsc::channel::<Result<String, String>>();
+    let sender = tx.clone();
+    window
+        .with_webview(move |webview| {
+            let result = (|| -> Result<(), String> {
+                let controller = webview.controller();
+                let core = unsafe { controller.CoreWebView2() }
+                    .map_err(|_| "无法访问登录窗口".to_string())?;
+                let wide: Vec<u16> = script.encode_utf16().chain(std::iter::once(0)).collect();
+                let handler = webview2_com::ExecuteScriptCompletedHandler::create(Box::new(
+                    move |_error, json| {
+                        let raw = serde_json::from_str::<String>(&json)
+                            .unwrap_or_else(|_| json.trim_matches('"').to_string());
+                        let _ = sender.send(Ok(raw));
+                        Ok(())
+                    },
+                ));
+                unsafe { core.ExecuteScript(windows_core::PCWSTR(wide.as_ptr()), &handler) }
+                    .map_err(|_| "无法读取登录窗口会话".to_string())
+            })();
+            if let Err(e) = result {
+                let _ = tx.send(Err(e));
+            }
+        })
+        .map_err(|_| "无法读取登录窗口会话".to_string())?;
+    rx.recv_timeout(Duration::from_secs(10))
+        .map_err(|_| "读取登录窗口会话超时".to_string())?
+}
+#[cfg(not(target_os = "windows"))]
+fn read_local_storage(_window: &tauri::WebviewWindow, _key: &str) -> Result<String, String> {
+    Err("仅支持 Windows".into())
+}
+
 #[tauri::command]
 pub fn cancel_login(app: AppHandle, provider: String) {
     if provider == "openai" {
@@ -170,8 +230,15 @@ pub async fn finish_login(
         fields.insert("API_PLATFORM_PH".into(), String::new());
     }
     if provider == "deepseek" {
+        // DeepSeek 平台接口鉴权用的是登录页 localStorage["userToken"]（Authorization: Bearer），
+        // 仅带 Cookie 会被服务端以 {"code":40002,"msg":"Missing Token"} 拒绝。
         // 切换网页登录不能保留旧账号的手动密钥，避免验证与保存时使用不同来源。
-        fields.insert("AUTH".into(), String::new());
+        let raw = read_local_storage(&window, "userToken")
+            .map_err(|e| format!("未能读取平台登录令牌（{e}），请确认已登录后重试"))?;
+        let token = parse_deepseek_token(&raw).ok_or_else(|| {
+            "未找到平台登录令牌（localStorage.userToken），请确认已在独立窗口登录并停留在用量信息页".to_string()
+        })?;
+        fields.insert("AUTH".into(), token);
         fields.insert("API_KEY".into(), String::new());
     }
     let check = fields.clone();
@@ -179,7 +246,7 @@ pub async fn finish_login(
     tauri::async_runtime::spawn_blocking(move || Source::verify(&kind, check))
         .await
         .map_err(|_| "验证线程已中断")?
-        .map_err(|_| "会话验证未通过，请检查登录或手动填写")?;
+        .map_err(|e| format!("会话验证未通过（{e}），请检查登录或手动填写"))?;
     if app.get_webview_window(&label).is_none() {
         return Err("登录已取消".into());
     }
@@ -250,5 +317,21 @@ mod tests {
             assert!(!allowed(&url.parse().unwrap(), d))
         }
         assert!(site("arbitrary").is_err());
+    }
+    #[test]
+    fn deepseek_token_accepts_raw_and_wrapped_values() {
+        assert_eq!(parse_deepseek_token("eyJhbGciOi.abc.def").as_deref(), Some("eyJhbGciOi.abc.def"));
+        assert_eq!(
+            parse_deepseek_token(r#"{"value":"eyJhbGciOi.abc.def","__version":"0"}"#).as_deref(),
+            Some("eyJhbGciOi.abc.def")
+        );
+        assert_eq!(
+            parse_deepseek_token(r#""{\"value\":\"tok123\",\"__version\":\"0\"}""#).as_deref(),
+            Some("tok123")
+        );
+        assert_eq!(parse_deepseek_token(""), None);
+        assert_eq!(parse_deepseek_token("   "), None);
+        assert_eq!(parse_deepseek_token("{}"), None);
+        assert_eq!(parse_deepseek_token("a b"), None);
     }
 }
