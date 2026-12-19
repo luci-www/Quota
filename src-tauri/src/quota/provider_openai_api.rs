@@ -32,7 +32,9 @@ impl Provider for OpenAiApiProvider {
         let start = now() - 30 * 86_400;
         let url = format!(
             "{}/v1/organization/costs?start_time={start}&limit=30",
-            ctx.endpoints.base("https://api.openai.com").trim_end_matches('/')
+            ctx.endpoints
+                .base("https://api.openai.com")
+                .trim_end_matches('/')
         );
         let value = get_json(&url, &[("Authorization", auth.as_str())], &[key])?;
         parse_openai_api(&value)
@@ -46,7 +48,9 @@ pub fn parse_openai_api(value: &Value) -> Result<Snapshot, ProviderError> {
             if let Some(results) = day.get("results").and_then(Value::as_array) {
                 for result in results {
                     let amount = result.get("amount");
-                    let currency = amount.and_then(|a| a.get("currency")).and_then(Value::as_str);
+                    let currency = amount
+                        .and_then(|a| a.get("currency"))
+                        .and_then(Value::as_str);
                     let amount_value = amount.and_then(|a| a.get("value")).and_then(Value::as_f64);
                     if currency == Some("usd") {
                         total += amount_value.unwrap_or(0.0);
@@ -55,7 +59,10 @@ pub fn parse_openai_api(value: &Value) -> Result<Snapshot, ProviderError> {
             }
         }
     }
-    let has_more = value.get("has_more").and_then(Value::as_bool).unwrap_or(false);
+    let has_more = value
+        .get("has_more")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let summary = if has_more {
         text("quota.summary.more-cost-pages")
     } else {

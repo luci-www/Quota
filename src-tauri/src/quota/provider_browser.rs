@@ -4,7 +4,8 @@
 use crate::quota::i18n::text;
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status,
+    WindowStatus,
 };
 use crate::quota::util::{clamp_percent, now, parse_flex_time};
 use serde_json::Value;
@@ -14,7 +15,11 @@ pub const READ_BODY_SCRIPT: &str = "const __cf=r=>r.headers.get('cf-mitigated')|
 const EMPTY_FIELDS: &[FieldSpec] = &[];
 
 /// 调浏览器执行脚本并解包 `{status, cf, body}`；返回 body（JSON 值）。
-pub fn browser_fetch(ctx: &QueryContext<'_>, url: &str, script: &str) -> Result<Value, ProviderError> {
+pub fn browser_fetch(
+    ctx: &QueryContext<'_>,
+    url: &str,
+    script: &str,
+) -> Result<Value, ProviderError> {
     let Some(browser) = ctx.browser else {
         return Err(ProviderError::with_detail(
             ErrorCode::BrowserUnavailable,
@@ -23,7 +28,10 @@ pub fn browser_fetch(ctx: &QueryContext<'_>, url: &str, script: &str) -> Result<
     };
     let raw = browser.run(&ctx.account.id, url, script)?;
     let value: Value = serde_json::from_str(&raw).map_err(|_| {
-        ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.browser.invalid-quota-response-format"))
+        ProviderError::with_detail(
+            ErrorCode::InvalidResponse,
+            text("error.browser.invalid-quota-response-format"),
+        )
     })?;
     let status = value.get("status").and_then(Value::as_i64).unwrap_or(0);
     let mitigated = value.get("cf").and_then(Value::as_str).unwrap_or_default();
@@ -34,7 +42,10 @@ pub fn browser_fetch(ctx: &QueryContext<'_>, url: &str, script: &str) -> Result<
         ));
     }
     if status == 401 || status == 403 {
-        return Err(ProviderError::with_detail(ErrorCode::AuthExpired, text("error.login-expired")));
+        return Err(ProviderError::with_detail(
+            ErrorCode::AuthExpired,
+            text("error.login-expired"),
+        ));
     }
     if !(200..=299).contains(&status) {
         return Err(ProviderError::with_detail(
@@ -91,14 +102,20 @@ pub fn parse_claude(body: &Value) -> Result<Snapshot, ProviderError> {
         let Some(entry) = body.get(key).filter(|v| v.is_object()) else {
             continue;
         };
-        let percent = entry.get("utilization").and_then(Value::as_f64).unwrap_or(0.0);
+        let percent = entry
+            .get("utilization")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
         let window_status = WindowStatus::normalize(false, percent);
         if window_status == WindowStatus::Exceeded {
             snap.status = Status::Exceeded;
         } else if window_status == WindowStatus::Warning && snap.status == Status::Ok {
             snap.status = Status::Warning;
         }
-        let reset = entry.get("resets_at").and_then(Value::as_str).and_then(parse_flex_time);
+        let reset = entry
+            .get("resets_at")
+            .and_then(Value::as_str)
+            .and_then(parse_flex_time);
         snap.windows.push(QuotaWindow {
             key: key.into(),
             label: text(label_key),
@@ -152,7 +169,11 @@ pub fn codex_script() -> String {
 }
 
 pub fn parse_codex(body: &Value) -> Result<Snapshot, ProviderError> {
-    let plan = body.get("plan_type").and_then(Value::as_str).unwrap_or_default().to_uppercase();
+    let plan = body
+        .get("plan_type")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_uppercase();
     let mut snap = Snapshot {
         provider: "codex-web".into(),
         plan,
@@ -165,15 +186,25 @@ pub fn parse_codex(body: &Value) -> Result<Snapshot, ProviderError> {
         let Some(window) = rate.get(*key).filter(|v| v.is_object()) else {
             continue;
         };
-        let (wkey, label_key) = if i == 1 { ("weekly", "quota.window.weekly") } else { ("five-hour", "quota.window.5h") };
-        let percent = window.get("used_percent").and_then(Value::as_f64).unwrap_or(0.0);
+        let (wkey, label_key) = if i == 1 {
+            ("weekly", "quota.window.weekly")
+        } else {
+            ("five-hour", "quota.window.5h")
+        };
+        let percent = window
+            .get("used_percent")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
         let window_status = WindowStatus::normalize(false, percent);
         if window_status == WindowStatus::Exceeded {
             snap.status = Status::Exceeded;
         } else if window_status == WindowStatus::Warning && snap.status == Status::Ok {
             snap.status = Status::Warning;
         }
-        let reset_at = window.get("reset_at").and_then(Value::as_i64).filter(|v| *v > 0);
+        let reset_at = window
+            .get("reset_at")
+            .and_then(Value::as_i64)
+            .filter(|v| *v > 0);
         snap.windows.push(QuotaWindow {
             key: wkey.into(),
             label: text(label_key),
@@ -234,9 +265,14 @@ pub fn parse_cursor(body: &Value) -> Result<Snapshot, ProviderError> {
         updated_at: now(),
         ..Default::default()
     };
-    let reset = body.get("billingCycleEnd").and_then(Value::as_str).and_then(parse_flex_time);
+    let reset = body
+        .get("billingCycleEnd")
+        .and_then(Value::as_str)
+        .and_then(parse_flex_time);
     let candidates = [
-        body.get("planUsage").and_then(|p| p.get("totalPercentUsed")).and_then(Value::as_f64),
+        body.get("planUsage")
+            .and_then(|p| p.get("totalPercentUsed"))
+            .and_then(Value::as_f64),
         body.get("individualUsage")
             .and_then(|u| u.get("plan"))
             .and_then(|p| p.get("totalPercentUsed"))
@@ -300,10 +336,16 @@ mod tests {
 
     impl FakeBrowser {
         fn ok(value: Value) -> Self {
-            Self { reply: Ok(value.to_string()), last: Mutex::new(None) }
+            Self {
+                reply: Ok(value.to_string()),
+                last: Mutex::new(None),
+            }
         }
         fn err(error: ProviderError) -> Self {
-            Self { reply: Err(error), last: Mutex::new(None) }
+            Self {
+                reply: Err(error),
+                last: Mutex::new(None),
+            }
         }
     }
 
@@ -316,12 +358,18 @@ mod tests {
             Ok(())
         }
         fn run(&self, account_id: &str, url: &str, script: &str) -> Result<String, ProviderError> {
-            *self.last.lock().unwrap() = Some((account_id.to_string(), url.to_string(), script.to_string()));
+            *self.last.lock().unwrap() =
+                Some((account_id.to_string(), url.to_string(), script.to_string()));
             self.reply.clone()
         }
     }
 
-    fn ctx_with<'a>(account: &'a Account, fields: &'a Fields, endpoints: &'a Endpoints, browser: &'a dyn BrowserRunner) -> QueryContext<'a> {
+    fn ctx_with<'a>(
+        account: &'a Account,
+        fields: &'a Fields,
+        endpoints: &'a Endpoints,
+        browser: &'a dyn BrowserRunner,
+    ) -> QueryContext<'a> {
         let mut ctx = QueryContext::simple(account, fields, endpoints);
         ctx.browser = Some(browser);
         ctx
@@ -339,28 +387,59 @@ mod tests {
 
     #[test]
     fn browser_fetch_maps_challenge_auth_and_http_errors() {
-        let account = Account { id: "acc1".into(), ..Default::default() };
+        let account = Account {
+            id: "acc1".into(),
+            ..Default::default()
+        };
         let fields = Fields::new();
         let endpoints = Endpoints::default();
         let challenge = FakeBrowser::ok(json!({"status": 403, "cf": "challenge", "body": null}));
-        let err = browser_fetch(&ctx_with(&account, &fields, &endpoints, &challenge), CURSOR_LOGIN_URL, "s").unwrap_err();
+        let err = browser_fetch(
+            &ctx_with(&account, &fields, &endpoints, &challenge),
+            CURSOR_LOGIN_URL,
+            "s",
+        )
+        .unwrap_err();
         assert_eq!(err.code, ErrorCode::HumanVerificationRequired);
 
         let expired = FakeBrowser::ok(json!({"status": 401, "body": null}));
-        let err = browser_fetch(&ctx_with(&account, &fields, &endpoints, &expired), CURSOR_LOGIN_URL, "s").unwrap_err();
+        let err = browser_fetch(
+            &ctx_with(&account, &fields, &endpoints, &expired),
+            CURSOR_LOGIN_URL,
+            "s",
+        )
+        .unwrap_err();
         assert_eq!(err.code, ErrorCode::AuthExpired);
 
         let http = FakeBrowser::ok(json!({"status": 500, "body": null}));
-        let err = browser_fetch(&ctx_with(&account, &fields, &endpoints, &http), CURSOR_LOGIN_URL, "s").unwrap_err();
+        let err = browser_fetch(
+            &ctx_with(&account, &fields, &endpoints, &http),
+            CURSOR_LOGIN_URL,
+            "s",
+        )
+        .unwrap_err();
         assert_eq!(err.code, ErrorCode::ServerError);
         assert!(err.detail.contains("500"));
 
         let empty = FakeBrowser::ok(json!({"status": 200, "body": null}));
-        let err = browser_fetch(&ctx_with(&account, &fields, &endpoints, &empty), CURSOR_LOGIN_URL, "s").unwrap_err();
+        let err = browser_fetch(
+            &ctx_with(&account, &fields, &endpoints, &empty),
+            CURSOR_LOGIN_URL,
+            "s",
+        )
+        .unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidResponse);
 
-        let bad = FakeBrowser { reply: Ok("not-json".into()), last: Mutex::new(None) };
-        let err = browser_fetch(&ctx_with(&account, &fields, &endpoints, &bad), CURSOR_LOGIN_URL, "s").unwrap_err();
+        let bad = FakeBrowser {
+            reply: Ok("not-json".into()),
+            last: Mutex::new(None),
+        };
+        let err = browser_fetch(
+            &ctx_with(&account, &fields, &endpoints, &bad),
+            CURSOR_LOGIN_URL,
+            "s",
+        )
+        .unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidResponse);
     }
 
@@ -378,7 +457,10 @@ mod tests {
         assert!(snap.windows[0].reset_at.is_some());
         assert_eq!(snap.windows[1].key, "seven_day");
         assert_eq!(snap.status, Status::Warning);
-        assert_eq!(parse_claude(&json!({})).unwrap_err().code, ErrorCode::InvalidResponse);
+        assert_eq!(
+            parse_claude(&json!({})).unwrap_err().code,
+            ErrorCode::InvalidResponse
+        );
     }
 
     #[test]
@@ -386,22 +468,30 @@ mod tests {
         let snap = parse_codex(&json!({"plan_type": "plus", "rate_limit": {
             "primary_window": {"used_percent": 20, "reset_at": 1767225600},
             "secondary_window": {"used_percent": 100, "reset_at": 0}
-        }})).unwrap();
+        }}))
+        .unwrap();
         assert_eq!(snap.plan, "PLUS");
         assert_eq!(snap.windows.len(), 2);
         assert_eq!(snap.windows[1].key, "weekly");
         assert_eq!(snap.windows[1].reset_at, None);
         assert_eq!(snap.status, Status::Exceeded);
-        assert_eq!(parse_codex(&json!({})).unwrap_err().code, ErrorCode::InvalidResponse);
+        assert_eq!(
+            parse_codex(&json!({})).unwrap_err().code,
+            ErrorCode::InvalidResponse
+        );
 
         let snap = parse_cursor(&json!({"planUsage": {"totalPercentUsed": 130}, "billingCycleEnd": "2026-02-01T00:00:00Z"})).unwrap();
         assert_eq!(snap.plan, "Cursor 订阅");
         assert_eq!(snap.windows[0].key, "period");
         assert_eq!(snap.windows[0].used_percent, 100.0);
         assert!(snap.windows[0].reset_at.is_some());
-        let snap = parse_cursor(&json!({"individualUsage": {"plan": {"totalPercentUsed": 5}}})).unwrap();
+        let snap =
+            parse_cursor(&json!({"individualUsage": {"plan": {"totalPercentUsed": 5}}})).unwrap();
         assert_eq!(snap.windows[0].used_percent, 5.0);
-        assert_eq!(parse_cursor(&json!({})).unwrap_err().code, ErrorCode::InvalidResponse);
+        assert_eq!(
+            parse_cursor(&json!({})).unwrap_err().code,
+            ErrorCode::InvalidResponse
+        );
     }
 
     #[test]
@@ -409,10 +499,15 @@ mod tests {
         let browser = FakeBrowser::ok(json!({"status": 200, "body": {
             "planUsage": {"totalPercentUsed": 12}
         }}));
-        let account = Account { id: "cursor-acc".into(), ..Default::default() };
+        let account = Account {
+            id: "cursor-acc".into(),
+            ..Default::default()
+        };
         let fields = Fields::new();
         let endpoints = Endpoints::default();
-        let snap = CURSOR_WEB.query(&ctx_with(&account, &fields, &endpoints, &browser)).unwrap();
+        let snap = CURSOR_WEB
+            .query(&ctx_with(&account, &fields, &endpoints, &browser))
+            .unwrap();
         assert_eq!(snap.windows[0].used_percent, 12.0);
         let last = browser.last.lock().unwrap().clone().unwrap();
         assert_eq!(last.0, "cursor-acc");

@@ -4,9 +4,10 @@ use crate::quota::http::get_json;
 use crate::quota::i18n::{text, tr, tr_args};
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status,
+    WindowStatus,
 };
-use crate::quota::util::{as_text, clamp_percent, parse_flex_time, now};
+use crate::quota::util::{as_text, clamp_percent, now, parse_flex_time};
 use serde_json::Value;
 
 static KIMI_CODE: KimiCodeProvider = KimiCodeProvider;
@@ -16,7 +17,11 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "Kimi Coding Plan",
     description: "provider.kimi-code.description",
     credential: CredentialKind::ApiKey,
-    fields: &[FieldSpec::secret("API_KEY", "Coding Plan Key", "provider.kimi-code.keyHint")],
+    fields: &[FieldSpec::secret(
+        "API_KEY",
+        "Coding Plan Key",
+        "provider.kimi-code.keyHint",
+    )],
     key_optional: false,
     docs_url: "https://github.com/deviffyy/OpenQuota",
 };
@@ -31,7 +36,9 @@ impl Provider for KimiCodeProvider {
         ctx.require(&INFO)?;
         let url = format!(
             "{}/coding/v1/usages",
-            ctx.endpoints.base("https://api.kimi.com").trim_end_matches('/')
+            ctx.endpoints
+                .base("https://api.kimi.com")
+                .trim_end_matches('/')
         );
         let key = ctx.field("API_KEY");
         let auth = format!("Bearer {key}");
@@ -101,17 +108,35 @@ pub fn parse_kimi_code(value: &Value) -> Result<Snapshot, ProviderError> {
             let remaining = decimal(detail.get("remaining"));
             let window = w.get("window").cloned().unwrap_or(Value::Null);
             let duration = window.get("duration").and_then(Value::as_i64).unwrap_or(0);
-            let unit = window.get("timeUnit").and_then(Value::as_str).unwrap_or_default();
+            let unit = window
+                .get("timeUnit")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             let label = kimi_window_label(duration, unit);
-            let reset = detail.get("resetTime").and_then(as_text).unwrap_or_default();
-            add(format!("window-{i}"), label, (limit - remaining).max(0.0), limit, &reset);
+            let reset = detail
+                .get("resetTime")
+                .and_then(as_text)
+                .unwrap_or_default();
+            add(
+                format!("window-{i}"),
+                label,
+                (limit - remaining).max(0.0),
+                limit,
+                &reset,
+            );
         }
     }
     let usage = value.get("usage").cloned().unwrap_or(Value::Null);
     let used = decimal(usage.get("used"));
     let limit = decimal(usage.get("limit"));
     let reset = usage.get("resetTime").and_then(as_text).unwrap_or_default();
-    add("weekly".into(), tr("quota.window.weekly").unwrap_or_else(|| "每周".into()), used, limit, &reset);
+    add(
+        "weekly".into(),
+        tr("quota.window.weekly").unwrap_or_else(|| "每周".into()),
+        used,
+        limit,
+        &reset,
+    );
     if snap.windows.is_empty() {
         return Err(ProviderError::with_detail(
             ErrorCode::InvalidResponse,

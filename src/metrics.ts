@@ -59,7 +59,7 @@ export function money(value?: number | null, currency = 'CNY') {
   if (currency === 'credits') return value.toLocaleString(languageTag.value)
   return (currency === 'USD' ? '$' : '¥') + value.toFixed(value !== 0 && Math.abs(value) < 0.01 ? 4 : 2)
 }
-// 细环保留一位小数，临界值不能被四舍五入为耗尽或满额。
+// 百分比保留一位小数，临界值不能被四舍五入为耗尽或满额。
 export function quotaPercent(value: number) {
   const rounded = Number(value.toFixed(1))
   return (value > 0 && rounded === 0 ? '<0.1' : value < 100 && rounded === 100 ? '>99.9' : rounded) + '%'

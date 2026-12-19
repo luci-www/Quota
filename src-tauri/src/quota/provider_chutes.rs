@@ -4,9 +4,12 @@ use crate::quota::http::get_json;
 use crate::quota::i18n::text;
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status,
+    WindowStatus,
 };
-use crate::quota::util::{as_text, clamp_percent, field, format_f64, now, parse_flex_time, percent_from_used};
+use crate::quota::util::{
+    as_text, clamp_percent, field, format_f64, now, parse_flex_time, percent_from_used,
+};
 use serde_json::{Map, Value};
 
 static CHUTES: ChutesProvider = ChutesProvider;
@@ -16,7 +19,11 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "Chutes",
     description: "provider.chutes.description",
     credential: CredentialKind::ApiKey,
-    fields: &[FieldSpec::secret("API_KEY", "API Key", "provider.chutes.keyHint")],
+    fields: &[FieldSpec::secret(
+        "API_KEY",
+        "API Key",
+        "provider.chutes.keyHint",
+    )],
     key_optional: false,
     docs_url: "https://chutes.ai",
 };
@@ -24,7 +31,10 @@ pub const INFO: ProviderInfo = ProviderInfo {
 pub struct ChutesProvider;
 
 fn is_auth(error: &ProviderError) -> bool {
-    matches!(error.code, ErrorCode::AuthExpired | ErrorCode::PermissionDenied)
+    matches!(
+        error.code,
+        ErrorCode::AuthExpired | ErrorCode::PermissionDenied
+    )
 }
 
 fn as_object(value: Option<&Value>) -> Option<&Map<String, Value>> {
@@ -32,7 +42,9 @@ fn as_object(value: Option<&Value>) -> Option<&Map<String, Value>> {
 }
 
 fn text_value(value: Option<&Value>) -> String {
-    as_text(value.unwrap_or(&Value::Null)).map(|s| s.trim().to_string()).unwrap_or_default()
+    as_text(value.unwrap_or(&Value::Null))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
 }
 
 /// 数字：JSON 数字或去掉 `,` `$` `%` 的字符串。
@@ -40,7 +52,10 @@ fn loose_number(value: Option<&Value>) -> Option<f64> {
     match value? {
         Value::Number(n) => n.as_f64().filter(|v| v.is_finite()),
         Value::String(s) => {
-            let cleaned: String = s.chars().filter(|c| !matches!(c, ',' | '$' | '%')).collect();
+            let cleaned: String = s
+                .chars()
+                .filter(|c| !matches!(c, ',' | '$' | '%'))
+                .collect();
             let trimmed = cleaned.trim();
             if trimmed.is_empty() {
                 None
@@ -63,8 +78,17 @@ fn first_number(object: &Value, keys: &[&str]) -> Option<f64> {
 
 fn reset_text(object: &Value) -> Option<i64> {
     for key in [
-        "reset_at", "resets_at", "reset_time", "next_reset_at", "renews_at", "renewal_at",
-        "period_end", "current_period_end", "expires_at", "window_end", "end_time",
+        "reset_at",
+        "resets_at",
+        "reset_time",
+        "next_reset_at",
+        "renews_at",
+        "renewal_at",
+        "period_end",
+        "current_period_end",
+        "expires_at",
+        "window_end",
+        "end_time",
     ] {
         let raw = text_value(field(object, &[key]));
         if !raw.is_empty() {
@@ -78,10 +102,16 @@ fn reset_text(object: &Value) -> Option<i64> {
 
 fn window_minutes(object: &Value) -> f64 {
     let specs: [(&[&str], f64); 4] = [
-        (&["window_minutes", "period_minutes", "duration_minutes"], 1.0),
+        (
+            &["window_minutes", "period_minutes", "duration_minutes"],
+            1.0,
+        ),
         (&["window_hours", "period_hours", "duration_hours"], 60.0),
         (&["window_days", "period_days", "duration_days"], 1440.0),
-        (&["window_seconds", "period_seconds", "duration_seconds"], 1.0 / 60.0),
+        (
+            &["window_seconds", "period_seconds", "duration_seconds"],
+            1.0 / 60.0,
+        ),
     ];
     for (keys, multiplier) in specs {
         if let Some(value) = first_number(object, keys) {
@@ -90,11 +120,15 @@ fn window_minutes(object: &Value) -> f64 {
             }
         }
     }
-    let raw = text_value(field(object, &["window", "period", "interval", "duration"])).to_lowercase();
+    let raw =
+        text_value(field(object, &["window", "period", "interval", "duration"])).to_lowercase();
     if raw.is_empty() {
         return 0.0;
     }
-    let number_text: String = raw.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let number_text: String = raw
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
     let Ok(number) = number_text.parse::<f64>() else {
         return 0.0;
     };
@@ -116,7 +150,16 @@ fn window_minutes(object: &Value) -> f64 {
 }
 
 fn quota_label(object: &Value) -> String {
-    for key in ["label", "name", "title", "type", "quota_type", "period", "window", "window_name"] {
+    for key in [
+        "label",
+        "name",
+        "title",
+        "type",
+        "quota_type",
+        "period",
+        "window",
+        "window_name",
+    ] {
         let value = text_value(field(object, &[key]));
         if !value.is_empty() {
             return value;
@@ -143,17 +186,51 @@ fn parse_quota(object: &Value) -> Option<ParsedQuota> {
     let minutes = window_minutes(object);
     let reset = reset_text(object);
 
-    let mut limit = first_number(object, &[
-        "limit", "cap", "max", "maximum", "quota", "quota_limit", "monthly_cap", "monthly_limit",
-        "request_limit", "token_limit", "hard_limit", "total",
-    ]);
-    let mut used = first_number(object, &[
-        "used", "usage", "used_amount", "consumed", "consumed_amount", "current", "current_usage",
-        "requests", "request_count", "tokens", "token_usage", "monthly_usage",
-    ]);
-    let remaining = first_number(object, &[
-        "remaining", "available", "balance", "left", "remaining_amount", "available_amount",
-    ]);
+    let mut limit = first_number(
+        object,
+        &[
+            "limit",
+            "cap",
+            "max",
+            "maximum",
+            "quota",
+            "quota_limit",
+            "monthly_cap",
+            "monthly_limit",
+            "request_limit",
+            "token_limit",
+            "hard_limit",
+            "total",
+        ],
+    );
+    let mut used = first_number(
+        object,
+        &[
+            "used",
+            "usage",
+            "used_amount",
+            "consumed",
+            "consumed_amount",
+            "current",
+            "current_usage",
+            "requests",
+            "request_count",
+            "tokens",
+            "token_usage",
+            "monthly_usage",
+        ],
+    );
+    let remaining = first_number(
+        object,
+        &[
+            "remaining",
+            "available",
+            "balance",
+            "left",
+            "remaining_amount",
+            "available_amount",
+        ],
+    );
     if limit.is_none() && used.is_some() && remaining.is_some() {
         limit = Some(used.unwrap() + remaining.unwrap());
     }
@@ -161,9 +238,24 @@ fn parse_quota(object: &Value) -> Option<ParsedQuota> {
         used = Some(limit.unwrap() - remaining.unwrap());
     }
     let (used_v, limit_v) = (used.unwrap_or(0.0), limit.unwrap_or(0.0));
-    let percent_used = first_number(object, &["percent_used", "usage_percent", "used_percent", "utilization", "utilization_percent"]);
+    let percent_used = first_number(
+        object,
+        &[
+            "percent_used",
+            "usage_percent",
+            "used_percent",
+            "utilization",
+            "utilization_percent",
+        ],
+    );
     let percent_remaining = first_number(object, &["percent_remaining", "remaining_percent"]);
-    let normalize = |v: f64| clamp_percent(if (0.0..=1.0).contains(&v) { v * 100.0 } else { v });
+    let normalize = |v: f64| {
+        clamp_percent(if (0.0..=1.0).contains(&v) {
+            v * 100.0
+        } else {
+            v
+        })
+    };
     let percent = if let Some(p) = percent_used {
         normalize(p)
     } else if let Some(p) = percent_remaining {
@@ -190,7 +282,12 @@ fn detail(parsed: &ParsedQuota, unit: &str) -> String {
     if !parsed.has_used || !parsed.has_limit || parsed.limit <= 0.0 {
         return String::new();
     }
-    format!("{} / {} {}", format_f64(parsed.used), format_f64(parsed.limit), unit)
+    format!(
+        "{} / {} {}",
+        format_f64(parsed.used),
+        format_f64(parsed.limit),
+        unit
+    )
 }
 
 fn slug(raw: &str) -> String {
@@ -205,7 +302,13 @@ fn slug(raw: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
-fn make_window(parsed: &ParsedQuota, key: &str, label: &str, unit: &str, reset: Option<i64>) -> QuotaWindow {
+fn make_window(
+    parsed: &ParsedQuota,
+    key: &str,
+    label: &str,
+    unit: &str,
+    reset: Option<i64>,
+) -> QuotaWindow {
     QuotaWindow {
         key: key.into(),
         label: label.into(),
@@ -223,11 +326,20 @@ fn usage_windows(usage: &Value, subscription: Option<&Value>) -> Vec<QuotaWindow
     if let Some(rolling) = as_object(usage.get("rolling_window")) {
         let rolling_value = Value::Object(rolling.clone());
         if let Some(parsed) = parse_quota(&rolling_value) {
-            let unit = if parsed.unit.is_empty() { "requests" } else { parsed.unit.as_str() };
+            let unit = if parsed.unit.is_empty() {
+                "requests"
+            } else {
+                parsed.unit.as_str()
+            };
             let reset = parsed.reset.or(period_end);
-            let mut window = make_window(&parsed, "four-hour", &text("quota.window.4h"), unit, reset);
+            let mut window =
+                make_window(&parsed, "four-hour", &text("quota.window.4h"), unit, reset);
             // 原生窗口头带默认单位（requests）
-            if detail(&parsed, unit).is_empty() && parsed.has_used && parsed.has_limit && parsed.unit.is_empty() {
+            if detail(&parsed, unit).is_empty()
+                && parsed.has_used
+                && parsed.has_limit
+                && parsed.unit.is_empty()
+            {
                 window.detail = detail(&parsed, "requests");
             }
             windows.push(window);
@@ -236,10 +348,24 @@ fn usage_windows(usage: &Value, subscription: Option<&Value>) -> Vec<QuotaWindow
     if let Some(monthly) = as_object(usage.get("monthly")) {
         let monthly_value = Value::Object(monthly.clone());
         if let Some(parsed) = parse_quota(&monthly_value) {
-            let unit = if parsed.unit.is_empty() { "credits" } else { parsed.unit.as_str() };
+            let unit = if parsed.unit.is_empty() {
+                "credits"
+            } else {
+                parsed.unit.as_str()
+            };
             let reset = parsed.reset.or(period_end);
-            let mut window = make_window(&parsed, "monthly", &text("quota.window.monthly"), unit, reset);
-            if detail(&parsed, unit).is_empty() && parsed.has_used && parsed.has_limit && parsed.unit.is_empty() {
+            let mut window = make_window(
+                &parsed,
+                "monthly",
+                &text("quota.window.monthly"),
+                unit,
+                reset,
+            );
+            if detail(&parsed, unit).is_empty()
+                && parsed.has_used
+                && parsed.has_limit
+                && parsed.unit.is_empty()
+            {
                 window.detail = detail(&parsed, "credits");
             }
             windows.push(window);
@@ -249,7 +375,8 @@ fn usage_windows(usage: &Value, subscription: Option<&Value>) -> Vec<QuotaWindow
 }
 
 fn quota_list(raw: &Value) -> Vec<Value> {
-    let objects = |list: &[Value]| -> Vec<Value> { list.iter().filter(|v| v.is_object()).cloned().collect() };
+    let objects =
+        |list: &[Value]| -> Vec<Value> { list.iter().filter(|v| v.is_object()).cloned().collect() };
     if let Some(list) = raw.as_array() {
         return objects(list);
     }
@@ -264,7 +391,11 @@ fn quota_list(raw: &Value) -> Vec<Value> {
         if let Some(list) = value.as_array() {
             return objects(list);
         }
-        if let Some(nested) = value.as_object().and_then(|o| o.get("quotas")).and_then(Value::as_array) {
+        if let Some(nested) = value
+            .as_object()
+            .and_then(|o| o.get("quotas"))
+            .and_then(Value::as_array)
+        {
             return objects(nested);
         }
     }
@@ -308,7 +439,11 @@ fn fallback_window(quota: &Value) -> Option<QuotaWindow> {
     {
         key = "four-hour".to_string();
         label = text("quota.window.4h");
-    } else if lower.contains("month") || lower.contains("billing") || lower.contains("subscription") || parsed.minutes >= 40320.0 {
+    } else if lower.contains("month")
+        || lower.contains("billing")
+        || lower.contains("subscription")
+        || parsed.minutes >= 40320.0
+    {
         key = "monthly".to_string();
         label = text("quota.window.monthly");
     } else {
@@ -319,14 +454,24 @@ fn fallback_window(quota: &Value) -> Option<QuotaWindow> {
     } else {
         key
     };
-    let unit = if parsed.unit.is_empty() { "credits" } else { parsed.unit.as_str() };
+    let unit = if parsed.unit.is_empty() {
+        "credits"
+    } else {
+        parsed.unit.as_str()
+    };
     Some(make_window(&parsed, &key, &label, unit, parsed.reset))
 }
 
 fn plan_name(usage: &Value) -> String {
     let subscription = usage.get("subscription").filter(|v| v.is_object());
     for object in [subscription, Some(usage)].into_iter().flatten() {
-        for key in ["plan_name", "plan", "tier", "subscription_plan", "subscription_tier"] {
+        for key in [
+            "plan_name",
+            "plan",
+            "tier",
+            "subscription_plan",
+            "subscription_tier",
+        ] {
             let value = text_value(field(object, &[key]));
             if !value.is_empty() {
                 return value;
@@ -345,16 +490,33 @@ impl Provider for ChutesProvider {
     fn query(&self, ctx: &QueryContext<'_>) -> Result<Snapshot, ProviderError> {
         ctx.require(&INFO)?;
         let key = ctx.field("API_KEY");
-        let base = ctx.endpoints.base("https://api.chutes.ai").trim_end_matches('/').to_string();
+        let base = ctx
+            .endpoints
+            .base("https://api.chutes.ai")
+            .trim_end_matches('/')
+            .to_string();
         let auth = format!("Bearer {key}");
-        let headers = [("Authorization", auth.as_str()), ("Accept", "application/json")];
-        let usage = match get_json(&format!("{base}/users/me/subscription_usage"), &headers, &[key]) {
+        let headers = [
+            ("Authorization", auth.as_str()),
+            ("Accept", "application/json"),
+        ];
+        let usage = match get_json(
+            &format!("{base}/users/me/subscription_usage"),
+            &headers,
+            &[key],
+        ) {
             Ok(v) => v,
-            Err(e) if is_auth(&e) => return Err(ProviderError::with_detail(e.code, text(AUTH_DETAIL))),
+            Err(e) if is_auth(&e) => {
+                return Err(ProviderError::with_detail(e.code, text(AUTH_DETAIL)))
+            }
             Err(e) => {
                 return Err(ProviderError::with_detail(
                     e.code,
-                    format!("{} {}", text("error.chutes.query-failed"), crate::quota::util::truncate(&e.detail, 300)),
+                    format!(
+                        "{} {}",
+                        text("error.chutes.query-failed"),
+                        crate::quota::util::truncate(&e.detail, 300)
+                    ),
                 ))
             }
         };
@@ -392,7 +554,11 @@ impl Provider for ChutesProvider {
     }
 }
 
-fn fallback_windows(base: &str, headers: &[(&str, &str)], key: &str) -> Result<Vec<QuotaWindow>, ProviderError> {
+fn fallback_windows(
+    base: &str,
+    headers: &[(&str, &str)],
+    key: &str,
+) -> Result<Vec<QuotaWindow>, ProviderError> {
     let raw = match get_json(&format!("{base}/users/me/quotas"), headers, &[key]) {
         Ok(v) => v,
         Err(e) if is_auth(&e) => return Err(ProviderError::with_detail(e.code, text(AUTH_DETAIL))),
@@ -409,8 +575,14 @@ fn fallback_windows(base: &str, headers: &[(&str, &str)], key: &str) -> Result<V
         let id = quota_id(&definition);
         let mut merged = definition.as_object().cloned().unwrap_or_default();
         if !id.is_empty() {
-            if let Ok(usage_raw) = get_json(&format!("{base}/users/me/quota_usage/{id}"), headers, &[key]) {
-                if let Some(usage) = quota_usage_object(&usage_raw).and_then(|v| v.as_object().cloned()) {
+            if let Ok(usage_raw) = get_json(
+                &format!("{base}/users/me/quota_usage/{id}"),
+                headers,
+                &[key],
+            ) {
+                if let Some(usage) =
+                    quota_usage_object(&usage_raw).and_then(|v| v.as_object().cloned())
+                {
                     for (k, v) in usage {
                         merged.insert(k, v);
                     }
@@ -458,7 +630,10 @@ mod tests {
         assert_eq!(windows[0].label, "4 小时");
         assert_eq!(windows[0].used_percent, 24.0);
         assert_eq!(windows[0].detail, "1200 / 5000 requests");
-        assert!(windows[0].reset_at.is_some(), "falls back to subscription period_end");
+        assert!(
+            windows[0].reset_at.is_some(),
+            "falls back to subscription period_end"
+        );
         assert_eq!(windows[1].key, "monthly");
         assert_eq!(windows[1].label, "月度");
         assert_eq!(windows[1].used_percent, 30.0);
@@ -468,10 +643,12 @@ mod tests {
 
     #[test]
     fn fallback_window_labels_and_units() {
-        let rolling = fallback_window(&json!({"label": "Rolling 4h", "percent_remaining": 0.75})).unwrap();
+        let rolling =
+            fallback_window(&json!({"label": "Rolling 4h", "percent_remaining": 0.75})).unwrap();
         assert_eq!(rolling.key, "four-hour");
         assert_eq!(rolling.used_percent, 25.0);
-        let monthly = fallback_window(&json!({"name": "Monthly", "used": 5, "remaining": 45})).unwrap();
+        let monthly =
+            fallback_window(&json!({"name": "Monthly", "used": 5, "remaining": 45})).unwrap();
         assert_eq!(monthly.key, "monthly");
         assert_eq!(monthly.used_percent, 10.0);
         assert_eq!(monthly.detail, "5 / 50 credits");
@@ -497,15 +674,31 @@ mod tests {
     #[test]
     fn fallback_endpoint_flow_merges_quota_usage() {
         let server = MockServer::start(vec![
-            ("/users/me/subscription_usage", MockResponse::json(r#"{"plan":"Starter"}"#)),
-            ("/users/me/quotas", MockResponse::json(r#"{"quotas":[{"id":"q1","label":"Rolling 4h","limit":100},{"id":"q2","label":"Monthly","limit":100}]}"#)),
-            ("/users/me/quota_usage/q1", MockResponse::json(r#"{"data":{"used":20}}"#)),
-            ("/users/me/quota_usage/q2", MockResponse::json(r#"{"used":80}"#)),
+            (
+                "/users/me/subscription_usage",
+                MockResponse::json(r#"{"plan":"Starter"}"#),
+            ),
+            (
+                "/users/me/quotas",
+                MockResponse::json(
+                    r#"{"quotas":[{"id":"q1","label":"Rolling 4h","limit":100},{"id":"q2","label":"Monthly","limit":100}]}"#,
+                ),
+            ),
+            (
+                "/users/me/quota_usage/q1",
+                MockResponse::json(r#"{"data":{"used":20}}"#),
+            ),
+            (
+                "/users/me/quota_usage/q2",
+                MockResponse::json(r#"{"used":80}"#),
+            ),
         ]);
         let account = Account::default();
         let mut fields = Fields::new();
         fields.insert("API_KEY".into(), "ch-key".into());
-        let endpoints = Endpoints { base_url: Some(server.base_url()) };
+        let endpoints = Endpoints {
+            base_url: Some(server.base_url()),
+        };
         let ctx = QueryContext::simple(&account, &fields, &endpoints);
         let snap = CHUTES.query(&ctx).unwrap();
         assert_eq!(snap.plan, "Starter");

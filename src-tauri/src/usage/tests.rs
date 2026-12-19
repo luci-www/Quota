@@ -202,7 +202,10 @@ fn sqlite_zcode_only_completed() {
     assert_eq!(source.events["1"].provider, "zcode-cli");
     assert_eq!(source.events["1"].total, 20);
     // 旧库没有耗时列：duration / first 留空。
-    assert_eq!((source.events["1"].duration, source.events["1"].first), (None, None));
+    assert_eq!(
+        (source.events["1"].duration, source.events["1"].first),
+        (None, None)
+    );
 }
 #[test]
 fn sqlite_zcode_cli_reads_timing_when_columns_exist() {

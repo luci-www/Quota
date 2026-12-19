@@ -29,15 +29,9 @@ pub fn quota_provider(provider: &str) -> Option<crate::quota::provider::Provider
     if PROVIDERS.contains(&provider) {
         return None;
     }
-    crate::quota::runtime::registry().get(provider).map(|p| p.info())
-}
-
-/// 某 provider 的敏感字段名列表（旧 9 家 + Quota 新增 provider 统一入口）。
-pub fn secret_field_names(provider: &str) -> Vec<&'static str> {
-    if let Some(info) = quota_provider(provider) {
-        return info.secret_fields().map(|f| f.name).collect();
-    }
-    secret_fields(provider).to_vec()
+    crate::quota::runtime::registry()
+        .get(provider)
+        .map(|p| p.info())
 }
 
 /// 某 provider 的公开字段名列表（旧 9 家 + Quota 新增 provider 统一入口）。
@@ -174,16 +168,7 @@ pub struct Prefs {
     pub minute_interval: u32,
     pub minute_chart: String,
     pub provider_order: Vec<String>,
-    pub ring_order: Vec<String>,
     pub extra_pins: Option<Vec<String>>,
-    pub ring_follow_theme: bool,
-    pub ring_color: String,
-    pub ring_width: u32,
-    pub floating: String,
-    pub size: u32,
-    pub edge_hide: bool,
-    pub counterclockwise: bool,
-    pub auto_collapse: bool,
     /// 桌面面板锁定位置：锁定后标题栏/状态栏拖动不再移动面板。
     pub panel_locked: bool,
     pub autostart: bool,
@@ -205,9 +190,6 @@ pub struct Prefs {
     pub pricing: crate::notices::Pricing,
     pub preview: bool,
     pub skipped: String,
-    pub pet_preview: bool,
-    pub pet_show_ball: bool,
-    pub pets: Vec<String>,
     /// M2：Webhook 提醒配置（对应 QuotaPanel `AlertOptions`）。
     pub webhook_enabled: bool,
     pub webhook_url: String,
@@ -235,16 +217,7 @@ impl Default for Prefs {
             minute_interval: 5,
             minute_chart: "bar".into(),
             provider_order: Vec::new(),
-            ring_order: Vec::new(),
             extra_pins: None,
-            ring_follow_theme: true,
-            ring_color: "#2F72E8".into(),
-            ring_width: 58,
-            floating: "ball".into(),
-            size: 88,
-            edge_hide: true,
-            counterclockwise: false,
-            auto_collapse: true,
             panel_locked: false,
             autostart: false,
             interval: 60,
@@ -263,9 +236,6 @@ impl Default for Prefs {
             pricing: Default::default(),
             preview: false,
             skipped: String::new(),
-            pet_preview: false,
-            pet_show_ball: false,
-            pets: Vec::new(),
             webhook_enabled: false,
             webhook_url: String::new(),
             webhook_threshold: "warning".into(),
@@ -382,7 +352,7 @@ fn legacy(dir: &Path) -> Config {
     if old["MINUTE_USAGE_CHART_TYPE"] == "line" {
         p.minute_chart = "line".into()
     }
-    // 顶部平台和长按排序的细环在 1.x 分开保存。按平台标识继承顺序，包括尚未连接的快捷入口。
+    // 1.x 顶部平台顺序按平台标识继承，包括尚未连接的快捷入口。
     let order = |key: &str| {
         layout[key]
             .as_array()
@@ -399,14 +369,9 @@ fn legacy(dir: &Path) -> Config {
             .collect::<Vec<_>>()
     };
     p.provider_order = order("pinned_providers");
-    p.ring_order = order("light_ring_order");
     if !layout["pinned_providers"].is_array() {
         p.provider_order = vec!["codex".into(), "claude".into(), "cursor".into()];
     }
-    p.ring_width = layout["light_ring_width"]
-        .as_u64()
-        .unwrap_or(58)
-        .clamp(40, 120) as u32;
     if matches!(p.active.as_str(), "gemini" | "gemini_web") {
         p.active = "antigravity".into();
     }
@@ -419,9 +384,6 @@ fn legacy(dir: &Path) -> Config {
         .as_u64()
         .unwrap_or(p.opacity as u64)
         .clamp(70, 100) as u8;
-    copy("FLOATING_STYLE", &mut p.floating);
-    copy("FLOATING_RING_COLOR", &mut p.ring_color);
-    p.ring_follow_theme = old["FLOATING_RING_FOLLOW_THEME"].as_bool().unwrap_or(true);
     copy("QUOTA_QUIET_START", &mut p.quiet_start);
     copy("QUOTA_QUIET_END", &mut p.quiet_end);
     copy(
@@ -433,10 +395,6 @@ fn legacy(dir: &Path) -> Config {
         &mut p.accent,
     );
     p.interval = (old["REFRESH_INTERVAL"].as_u64().unwrap_or(60000) / 1000).clamp(5, 86400);
-    p.size = old["WIDGET_COMPACT_SIZE"]
-        .as_u64()
-        .unwrap_or(88)
-        .clamp(72, 124) as u32;
     p.threshold = old["QUOTA_ALERT_THRESHOLD"]
         .as_u64()
         .unwrap_or(10)
@@ -444,13 +402,7 @@ fn legacy(dir: &Path) -> Config {
     for (name, field) in [
         ("ACCOUNT_PROFILES_ENABLED", &mut p.multi),
         ("CC_SWITCH_ENABLED", &mut p.cc_switch),
-        ("EDGE_HIDE_ENABLED", &mut p.edge_hide),
-        ("PANEL_AUTO_COLLAPSE_ON_DEACTIVATE", &mut p.auto_collapse),
         ("AUTO_START_ENABLED", &mut p.autostart),
-        (
-            "QUOTA_WEEKLY_RING_COUNTERCLOCKWISE",
-            &mut p.counterclockwise,
-        ),
         ("QUOTA_ALERT_ENABLED", &mut p.alerts),
         ("QUOTA_RECOVERY_ALERT_ENABLED", &mut p.recovery),
         ("QUOTA_QUIET_ENABLED", &mut p.quiet),
@@ -467,22 +419,6 @@ fn legacy(dir: &Path) -> Config {
     p.pricing.migrate(&old);
     p.reset_news = old["CODEX_RESET_ALERT_ENABLED"] == true;
     p.preview = old["UPDATE_CHANNEL"] == "prerelease";
-    p.pet_preview = old["PET_UPDATE_CHANNEL"] == "prerelease";
-    p.pet_show_ball = old["VPET_SHOW_BALL"] == true;
-    if old["VPET_ENABLED"] == true {
-        let layout = read_json(&dir.join("vpet/layout.json")).unwrap_or_default();
-        p.pets
-            .push(layout["character"].as_str().unwrap_or("vpet").to_owned());
-        for (key, role) in [
-            ("VPET_EXTRA_VPET_COUNT", "vpet"),
-            ("VPET_EXTRA_WHALE_COUNT", "whale"),
-            ("VPET_EXTRA_BAILONG_COUNT", "bailong"),
-        ] {
-            for _ in 0..old[key].as_u64().unwrap_or(0).min(12) {
-                p.pets.push(role.into());
-            }
-        }
-    }
     let contains = |items: &Value, item: &str| {
         items
             .as_array()
@@ -681,20 +617,20 @@ impl Store {
         } else {
             legacy(&dir)
         };
-        // 旧的胶囊样式已移除，加载后统一进入仅面板模式。
-        if config.prefs.floating != "hidden" {
-            config.prefs.floating = "hidden".into();
-        }
-        // 悬浮球与桌宠方案已废弃：清空历史启用列表，桌宠资源文件保留但不再启动。
-        config.prefs.pets.clear();
         // M3：补齐新增的本机 CLI 日志目录（只补缺失 key，不覆盖用户已改路径）。
         // 旧版把 `zcode` 指向 `~/.zcode`（CLI 库）时迁移为 zcode-cli=原路径、zcode=桌面端 `~/.zcode/v2`。
         let home_zcode = dirs::home_dir().unwrap_or_default().join(".zcode");
         if config.prefs.roots.get("zcode") == Some(&home_zcode)
             && !config.prefs.roots.contains_key("zcode-cli")
         {
-            config.prefs.roots.insert("zcode-cli".into(), home_zcode.clone());
-            config.prefs.roots.insert("zcode".into(), home_zcode.join("v2"));
+            config
+                .prefs
+                .roots
+                .insert("zcode-cli".into(), home_zcode.clone());
+            config
+                .prefs
+                .roots
+                .insert("zcode".into(), home_zcode.join("v2"));
         }
         for (key, value) in default_roots() {
             config.prefs.roots.entry(key).or_insert(value);
@@ -793,13 +729,14 @@ pub fn save_preferences(app: AppHandle, store: State<Shared>, patch: Value) -> R
         }
         let mut p: Prefs = serde_json::from_value(v).map_err(|_| "设置格式无效")?;
         // Webhook 配置归一化与校验（M2-05）。
-        let webhook = crate::quota::webhook::normalize_options(crate::quota::webhook::AlertOptions {
-            enabled: p.webhook_enabled,
-            url: p.webhook_url.clone(),
-            threshold: p.webhook_threshold.clone(),
-            content_type: p.webhook_content_type.clone(),
-            body_template: p.webhook_body.clone(),
-        });
+        let webhook =
+            crate::quota::webhook::normalize_options(crate::quota::webhook::AlertOptions {
+                enabled: p.webhook_enabled,
+                url: p.webhook_url.clone(),
+                threshold: p.webhook_threshold.clone(),
+                content_type: p.webhook_content_type.clone(),
+                body_template: p.webhook_body.clone(),
+            });
         p.webhook_url = webhook.url.clone();
         p.webhook_threshold = webhook.threshold.clone();
         p.webhook_content_type = webhook.content_type.clone();
@@ -816,7 +753,6 @@ pub fn save_preferences(app: AppHandle, store: State<Shared>, patch: Value) -> R
         }
         if !p.pricing.valid()
             || !(5..=86400).contains(&p.interval)
-            || !(72..=124).contains(&p.size)
             || !(1..=50).contains(&p.threshold)
             || !(0..=100).contains(&p.opacity)
             || [p.light_opacity, p.dark_opacity]
@@ -827,15 +763,11 @@ pub fn save_preferences(app: AppHandle, store: State<Shared>, patch: Value) -> R
             || p.dark_transparency > 100
             || !(1..=60).contains(&p.minute_interval)
             || !matches!(p.minute_chart.as_str(), "bar" | "line")
-            || !(40..=120).contains(&p.ring_width)
-            || [&p.light_accent, &p.dark_accent, &p.ring_color]
-                .iter()
-                .any(|color| {
-                    color.len() != 7
-                        || !color.starts_with('#')
-                        || !color[1..].bytes().all(|b| b.is_ascii_hexdigit())
-                })
-            || !matches!(p.floating.as_str(), "ball" | "light_ring" | "hidden")
+            || [&p.light_accent, &p.dark_accent].iter().any(|color| {
+                color.len() != 7
+                    || !color.starts_with('#')
+                    || !color[1..].bytes().all(|b| b.is_ascii_hexdigit())
+            })
             || !matches!(p.theme.as_str(), "dark" | "light" | "system")
             || p.accent.len() != 7
             || !p.accent.starts_with('#')
@@ -962,19 +894,19 @@ pub fn save_connection(
                 }
             }
         } else {
-        for &field in secret_fields(&provider) {
-            if provider == "openai" && account.fields.contains_key("OPENAI_PROFILE") {
-                break;
+            for &field in secret_fields(&provider) {
+                if provider == "openai" && account.fields.contains_key("OPENAI_PROFILE") {
+                    break;
+                }
+                if let Some(value) = fields
+                    .get(field)
+                    .or_else(|| old.get(field))
+                    .map(|s| s.trim())
+                    .filter(|v| !v.is_empty())
+                {
+                    vault::write(&account.credential_key(field), value)?;
+                }
             }
-            if let Some(value) = fields
-                .get(field)
-                .or_else(|| old.get(field))
-                .map(|s| s.trim())
-                .filter(|v| !v.is_empty())
-            {
-                vault::write(&account.credential_key(field), value)?;
-            }
-        }
         }
         if let Some(i) = index {
             // 编辑已有连接不应切换正在查看的平台。
@@ -1017,7 +949,10 @@ pub fn remove_connection(app: AppHandle, store: State<Shared>, id: String) -> Re
     if let Some(account) = deleted {
         if let Some(info) = quota_provider(&account.provider) {
             if info.credential == crate::quota::types::CredentialKind::BrowserSession {
-                let _ = crate::quota::provider::BrowserRunner::remove(crate::quota::runtime::browser(), &account.id);
+                let _ = crate::quota::provider::BrowserRunner::remove(
+                    crate::quota::runtime::browser(),
+                    &account.id,
+                );
             }
         }
         account.cleanup(&app)
@@ -1042,13 +977,12 @@ mod tests {
             .collect();
         let old = json!({"DISABLED_PROVIDER_IDS":disabled,"CODEX_HOME":"C:/sample","CLAUDE_STATUSLINE_FILE":"C:/sample/snapshot.json",
             "ACTIVE_PROVIDER":"claude","UI_THEME":"light","UI_LIGHT_PANEL_OPACITY":84,
-            "FLOATING_RING_COLOR":"#778899","FLOATING_RING_FOLLOW_THEME":false,"UI_DARK_PANEL_OPACITY":73,"UI_LIGHT_BASIC_TRANSPARENCY":8,"UI_DARK_BASIC_TRANSPARENCY":20,
+            "UI_DARK_PANEL_OPACITY":73,"UI_LIGHT_BASIC_TRANSPARENCY":8,"UI_DARK_BASIC_TRANSPARENCY":20,
             "REFRESH_INTERVAL":90000,"BACKGROUND_PROVIDER_IDS":["codex"]});
         fs::write(dir.join("config.json"), old.to_string()).unwrap();
         fs::write(
             dir.join("panel-layout.json"),
-            json!({"pinned_providers":["claude","codex"],"light_ring_order":["codex","claude"]})
-                .to_string(),
+            json!({"pinned_providers":["claude","codex"]}).to_string(),
         )
         .unwrap();
         let profile = json!({"id":"a".repeat(32),"revision":"b".repeat(32),"provider":"gemini_web","name":"test","fields":{"MAGPIE_USER":"example","unexpected":"private-marker"}});
@@ -1060,13 +994,10 @@ mod tests {
         let config = legacy(dir);
         assert_eq!(config.prefs.active, "claude");
         assert_eq!(config.prefs.provider_order, ["claude", "codex"]);
-        assert_eq!(config.prefs.ring_order, ["codex", "claude"]);
         assert_eq!(config.prefs.interval, 90);
         assert_eq!(config.prefs.opacity, 84);
         assert_eq!(config.prefs.light_opacity, Some(84));
         assert_eq!(config.prefs.dark_opacity, Some(73));
-        assert!(!config.prefs.ring_follow_theme);
-        assert_eq!(config.prefs.ring_color, "#778899");
         assert_eq!(config.prefs.light_transparency, 8);
         assert_eq!(config.prefs.dark_transparency, 20);
         assert_eq!(config.accounts.len(), 3);

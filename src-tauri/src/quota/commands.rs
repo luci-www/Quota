@@ -1,6 +1,5 @@
-//! Quota 扩展 provider 的前端命令（M2）：供应商目录、浏览器登录窗口控制、额度历史查询、Webhook 测试。
+//! Quota 扩展 provider 的前端命令（M2）：供应商目录、浏览器登录窗口控制、Webhook 测试。
 
-use crate::quota::history::{list_history, HistoryPoint};
 use crate::quota::provider::BrowserRunner;
 use crate::quota::runtime::{self, CatalogProvider};
 use crate::quota::types::CredentialKind;
@@ -24,7 +23,10 @@ pub async fn quota_test_connection(
     provider: String,
     fields: std::collections::BTreeMap<String, String>,
 ) -> Result<String, String> {
-    let info = runtime::registry().get(&provider).map(|p| p.info()).ok_or("未知平台")?;
+    let info = runtime::registry()
+        .get(&provider)
+        .map(|p| p.info())
+        .ok_or("未知平台")?;
     if info.credential == CredentialKind::BrowserSession {
         let id = account_id.ok_or("请先保存账号，再打开登录窗口")?;
         let account = store
@@ -35,7 +37,8 @@ pub async fn quota_test_connection(
             .ok_or("连接不存在")?;
         let browser = runtime::browser();
         return tauri::async_runtime::spawn_blocking(move || {
-            let url = runtime::login_url(&provider).ok_or_else(|| "该平台没有独立登录页".to_string())?;
+            let url =
+                runtime::login_url(&provider).ok_or_else(|| "该平台没有独立登录页".to_string())?;
             browser
                 .run(&account.id, url, "(async()=>JSON.stringify({ok:1}))()")
                 .map(|_| "OK".to_string())
@@ -59,7 +62,9 @@ pub async fn quota_test_connection(
         let mut input = previous.as_ref().map(Account::values).unwrap_or_default();
         input.extend(fields);
         input.retain(|_, v| !v.trim().is_empty());
-        crate::providers::Source::verify(&provider, input).map(|_| "OK".to_string()).map_err(String::from)
+        crate::providers::Source::verify(&provider, input)
+            .map(|_| "OK".to_string())
+            .map_err(String::from)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -101,14 +106,6 @@ pub fn quota_browser_state(id: String) -> Value {
         "has_session": browser.has_session(&id),
         "paused": browser.is_paused(&id),
     })
-}
-
-/// 某账号最近 days 天的额度历史（默认 30，上限 90）。
-#[tauri::command]
-pub fn quota_history(store: State<Shared>, id: String, days: Option<i64>) -> Result<Vec<HistoryPoint>, String> {
-    let now = chrono::Utc::now().timestamp();
-    let conn = crate::quota::history::open(&store.dir)?;
-    list_history(&conn, &id, days.unwrap_or(0), now)
 }
 
 #[derive(Debug, Deserialize)]
@@ -169,6 +166,9 @@ mod tests {
     #[test]
     fn invalid_webhook_url_is_rejected_before_network() {
         let err = validate_webhook_url("file:///etc/passwd").unwrap_err();
-        assert_eq!(err, crate::quota::i18n::text("error.quota.alert.invalid-url"));
+        assert_eq!(
+            err,
+            crate::quota::i18n::text("error.quota.alert.invalid-url")
+        );
     }
 }

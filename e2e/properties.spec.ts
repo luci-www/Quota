@@ -1,6 +1,5 @@
 import { test, expect } from '@playwright/test'
 import { activitySeries } from '../src/activity'
-import { railOutline, railPlacement } from '../src/railGeometry'
 
 test('分时粒度和输入顺序不改变用量或单模型加权均速', () => {
   const rows = Array.from({ length: 1440 }, (_, minute) => ({

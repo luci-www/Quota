@@ -3,7 +3,9 @@
 use crate::quota::http::get_json;
 use crate::quota::i18n::text;
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
-use crate::quota::types::{CredentialKind, ErrorCode, FieldSpec, ProviderError, Snapshot, Stat, Status};
+use crate::quota::types::{
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, Snapshot, Stat, Status,
+};
 use crate::quota::util::now;
 use serde_json::Value;
 
@@ -31,7 +33,9 @@ impl Provider for KimiProvider {
         let auth = format!("Bearer {key}");
         let url = format!(
             "{}/v1/users/me/balance",
-            ctx.endpoints.base("https://api.moonshot.cn").trim_end_matches('/')
+            ctx.endpoints
+                .base("https://api.moonshot.cn")
+                .trim_end_matches('/')
         );
         let value = get_json(&url, &[("Authorization", auth.as_str())], &[key])?;
         parse_kimi(&value)
@@ -39,7 +43,10 @@ impl Provider for KimiProvider {
 }
 
 pub fn parse_kimi(value: &Value) -> Result<Snapshot, ProviderError> {
-    let ok = value.get("status").and_then(Value::as_bool).unwrap_or(false);
+    let ok = value
+        .get("status")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     if !ok {
         return Err(ProviderError::with_detail(
             ErrorCode::ApiError,
@@ -54,7 +61,11 @@ pub fn parse_kimi(value: &Value) -> Result<Snapshot, ProviderError> {
     Ok(Snapshot {
         provider: "kimi".into(),
         plan: text("quota.plan.api-balance"),
-        status: if available <= 0.0 { Status::Exceeded } else { Status::Ok },
+        status: if available <= 0.0 {
+            Status::Exceeded
+        } else {
+            Status::Ok
+        },
         balances: vec![Stat {
             label: text("quota.field.available-balance"),
             value: format!("¥{available:.2}"),

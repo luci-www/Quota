@@ -4,7 +4,8 @@ use crate::quota::http::get_json;
 use crate::quota::i18n::{text, tr_args};
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status,
+    WindowStatus,
 };
 use crate::quota::util::{as_f64, as_text, clamp_percent, now, parse_flex_time, percent_from_used};
 use serde_json::Value;
@@ -16,7 +17,11 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "Synthetic",
     description: "provider.synthetic.description",
     credential: CredentialKind::ApiKey,
-    fields: &[FieldSpec::secret("API_KEY", "API Key", "provider.synthetic.keyHint")],
+    fields: &[FieldSpec::secret(
+        "API_KEY",
+        "API Key",
+        "provider.synthetic.keyHint",
+    )],
     key_optional: false,
     docs_url: "https://synthetic.new",
 };
@@ -40,7 +45,11 @@ fn first_flex(q: &Value, keys: &[&str]) -> Option<f64> {
 }
 
 fn synthetic_percent(value: f64, percentage_points: bool) -> f64 {
-    let value = if !percentage_points && value <= 1.0 { value * 100.0 } else { value };
+    let value = if !percentage_points && value <= 1.0 {
+        value * 100.0
+    } else {
+        value
+    };
     clamp_percent(value)
 }
 
@@ -48,11 +57,16 @@ pub fn quota_percent(q: &Value, percentage_points: bool) -> Option<f64> {
     if !q.is_object() {
         return None;
     }
-    if let Some(value) = first_flex(q, &["percentUsed", "usedPercent", "usagePercent", "percent"]) {
+    if let Some(value) = first_flex(
+        q,
+        &["percentUsed", "usedPercent", "usagePercent", "percent"],
+    ) {
         return Some(synthetic_percent(value, percentage_points));
     }
     if let Some(pr) = flex(q.get("percentRemaining")) {
-        return Some(clamp_percent(100.0 - synthetic_percent(pr, percentage_points)));
+        return Some(clamp_percent(
+            100.0 - synthetic_percent(pr, percentage_points),
+        ));
     }
     let mut limit = first_flex(q, &["limit", "max", "total"]);
     let mut used = first_flex(q, &["used", "usage", "requests"]);
@@ -71,7 +85,15 @@ pub fn quota_percent(q: &Value, percentage_points: bool) -> Option<f64> {
 }
 
 fn reset_value(q: &Value) -> Option<i64> {
-    for key in ["resetsAt", "resetAt", "renewsAt", "renewAt", "nextRegenAt", "expiresAt", "periodEnd"] {
+    for key in [
+        "resetsAt",
+        "resetAt",
+        "renewsAt",
+        "renewAt",
+        "nextRegenAt",
+        "expiresAt",
+        "periodEnd",
+    ] {
         if let Some(raw) = q.get(key).and_then(as_text) {
             if let Some(parsed) = parse_flex_time(&raw) {
                 return Some(parsed);
@@ -82,7 +104,13 @@ fn reset_value(q: &Value) -> Option<i64> {
 }
 
 fn window_meta(q: &Value) -> (String, String) {
-    let pick = |key: &str| q.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_lowercase();
+    let pick = |key: &str| {
+        q.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase()
+    };
     let mut name = pick("label");
     if name.is_empty() {
         name = pick("name");
@@ -102,7 +130,13 @@ fn window_meta(q: &Value) -> (String, String) {
         } else if minutes == 30.0 * 24.0 * 60.0 {
             ("monthly".into(), text("quota.window.monthly"))
         } else if minutes < 24.0 * 60.0 {
-            ("hourly".into(), tr_args("quota.field.hours-rounded", &[format!("{}", minutes / 60.0)]))
+            (
+                "hourly".into(),
+                tr_args(
+                    "quota.field.hours-rounded",
+                    &[format!("{}", minutes / 60.0)],
+                ),
+            )
         } else if minutes < 7.0 * 24.0 * 60.0 {
             ("weekly".into(), text("quota.window.weekly"))
         } else {
@@ -135,7 +169,11 @@ fn make_window(key: &str, label: &str, percent: f64, q: &Value) -> QuotaWindow {
 }
 
 fn trimmed_str(v: &Value, key: &str) -> String {
-    v.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_string()
+    v.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string()
 }
 
 pub fn synthetic_plan(resp: &Value) -> String {
@@ -163,7 +201,13 @@ pub fn synthetic_plan(resp: &Value) -> String {
 fn arrays(payload: &Value) -> Vec<Vec<Value>> {
     ["quotas", "limits", "usage"]
         .iter()
-        .map(|k| payload.get(*k).and_then(Value::as_array).cloned().unwrap_or_default())
+        .map(|k| {
+            payload
+                .get(*k)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        })
         .collect()
 }
 
@@ -194,14 +238,31 @@ pub fn parse_synthetic(resp: &Value) -> Result<Snapshot, ProviderError> {
     };
     if let Some(q) = first_payload_field(&payloads, &["planWeeklyLimit"]) {
         if let Some(percent) = quota_percent(q, true) {
-            snap.windows.push(make_window("weekly", &text("quota.window.weekly"), percent, q));
+            snap.windows.push(make_window(
+                "weekly",
+                &text("quota.window.weekly"),
+                percent,
+                q,
+            ));
         }
     }
     if snap.windows.is_empty() {
         for (key, label, path) in [
-            ("five-hour", text("quota.window.5h"), vec!["rollingFiveHourLimit"]),
-            ("weekly", text("quota.window.weekly"), vec!["weeklyTokenLimit"]),
-            ("hourly", text("quota.window.hourly"), vec!["search", "hourly"]),
+            (
+                "five-hour",
+                text("quota.window.5h"),
+                vec!["rollingFiveHourLimit"],
+            ),
+            (
+                "weekly",
+                text("quota.window.weekly"),
+                vec!["weeklyTokenLimit"],
+            ),
+            (
+                "hourly",
+                text("quota.window.hourly"),
+                vec!["search", "hourly"],
+            ),
         ] {
             if let Some(q) = first_payload_field(&payloads, &path) {
                 if let Some(percent) = quota_percent(q, false) {
@@ -249,11 +310,19 @@ impl Provider for SyntheticProvider {
         ctx.require(&INFO)?;
         let key = ctx.field("API_KEY");
         let auth = format!("Bearer {key}");
-        let url = format!("{}/v2/quotas", ctx.endpoints.base("https://api.synthetic.new").trim_end_matches('/'));
+        let url = format!(
+            "{}/v2/quotas",
+            ctx.endpoints
+                .base("https://api.synthetic.new")
+                .trim_end_matches('/')
+        );
         let value = match get_json(&url, &[("Authorization", auth.as_str())], &[key]) {
             Ok(v) => v,
             Err(e) if matches!(e.code, ErrorCode::AuthExpired | ErrorCode::PermissionDenied) => {
-                return Err(ProviderError::with_detail(e.code, text("error.synthetic.key-invalid-expired")));
+                return Err(ProviderError::with_detail(
+                    e.code,
+                    text("error.synthetic.key-invalid-expired"),
+                ));
             }
             Err(e) => return Err(e),
         };
@@ -274,10 +343,22 @@ mod tests {
     fn percent_rules_and_plan_weekly_limit_points() {
         // percentagePoints=true 时 0.5 不乘 100
         assert_eq!(quota_percent(&json!({"percentUsed": 0.5}), true), Some(0.5));
-        assert_eq!(quota_percent(&json!({"percentUsed": 0.5}), false), Some(50.0));
-        assert_eq!(quota_percent(&json!({"percentRemaining": 0.25}), false), Some(75.0));
-        assert_eq!(quota_percent(&json!({"used": 20, "remaining": 30}), false), Some(40.0));
-        assert_eq!(quota_percent(&json!({"limit": 100, "remaining": 30}), false), Some(70.0));
+        assert_eq!(
+            quota_percent(&json!({"percentUsed": 0.5}), false),
+            Some(50.0)
+        );
+        assert_eq!(
+            quota_percent(&json!({"percentRemaining": 0.25}), false),
+            Some(75.0)
+        );
+        assert_eq!(
+            quota_percent(&json!({"used": 20, "remaining": 30}), false),
+            Some(40.0)
+        );
+        assert_eq!(
+            quota_percent(&json!({"limit": 100, "remaining": 30}), false),
+            Some(70.0)
+        );
         assert_eq!(quota_percent(&json!({"limit": 0, "used": 1}), false), None);
         assert_eq!(quota_percent(&json!({}), false), None);
     }
@@ -287,7 +368,10 @@ mod tests {
         assert_eq!(window_meta(&json!({"windowMinutes": 300})).0, "five-hour");
         assert_eq!(window_meta(&json!({"windowMinutes": 10080})).0, "weekly");
         assert_eq!(window_meta(&json!({"windowMinutes": 43200})).0, "monthly");
-        assert_eq!(window_meta(&json!({"windowMinutes": 120})), ("hourly".into(), "2 小时".into()));
+        assert_eq!(
+            window_meta(&json!({"windowMinutes": 120})),
+            ("hourly".into(), "2 小时".into())
+        );
         assert_eq!(window_meta(&json!({"label": "Weekly tokens"})).0, "weekly");
         assert_eq!(window_meta(&json!({"name": "月度"})).0, "monthly");
         assert_eq!(window_meta(&json!({"type": "hourly"})).0, "hourly");
@@ -320,6 +404,9 @@ mod tests {
         assert_eq!(snap.windows[0].used_percent, 100.0);
         assert_eq!(snap.status, Status::Exceeded);
 
-        assert_eq!(parse_synthetic(&json!({})).unwrap_err().code, ErrorCode::InvalidResponse);
+        assert_eq!(
+            parse_synthetic(&json!({})).unwrap_err().code,
+            ErrorCode::InvalidResponse
+        );
     }
 }

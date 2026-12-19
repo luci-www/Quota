@@ -15,14 +15,24 @@ use chrono::{Local, NaiveDate, TimeZone};
 
 fn ms_from_any(v: &Value) -> Option<i64> {
     if let Some(n) = v.as_i64() {
-        return Some(if n.abs() < 100_000_000_000 { n * 1000 } else { n });
+        return Some(if n.abs() < 100_000_000_000 {
+            n * 1000
+        } else {
+            n
+        });
     }
     if let Some(f) = v.as_f64() {
         let n = f as i64;
-        return Some(if n.abs() < 100_000_000_000 { n * 1000 } else { n });
+        return Some(if n.abs() < 100_000_000_000 {
+            n * 1000
+        } else {
+            n
+        });
     }
     let s = v.as_str()?;
-    DateTime::parse_from_rfc3339(s).ok().map(|d| d.timestamp_millis())
+    DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|d| d.timestamp_millis())
 }
 
 fn non_empty<'a>(value: &'a Value, keys: &[&str]) -> &'a str {
@@ -48,7 +58,10 @@ fn num(value: &Value, keys: &[&str]) -> Option<u64> {
 /// Qwen Code：每行一次调用。
 fn qwen(source: &mut Source, record: &Value) -> Option<()> {
     let at = ms_from_any(&record["timestamp"])?;
-    let usage = counts(record, ["inputTokens", "outputTokens", "cachedTokens", "totalTokens"])?;
+    let usage = counts(
+        record,
+        ["inputTokens", "outputTokens", "cachedTokens", "totalTokens"],
+    )?;
     let [input, output, read, total] = usage;
     let total = if total > 0 { total } else { input + output };
     let session = text(&record["sessionId"]).to_owned();
@@ -84,7 +97,11 @@ fn qoder(source: &mut Source, record: &Value) -> Option<()> {
     if !compact && text(&record["type"]) != "assistant" {
         return Some(());
     }
-    let usage = if compact { &record["compactUsage"] } else { &msg["usage"] };
+    let usage = if compact {
+        &record["compactUsage"]
+    } else {
+        &msg["usage"]
+    };
     if !usage.is_object() {
         return Some(());
     }
@@ -106,7 +123,11 @@ fn qoder(source: &mut Source, record: &Value) -> Option<()> {
     let session = non_empty(record, &["sessionId"]);
     let model = if compact {
         let m = non_empty(&record["compactMetadata"], &["model"]);
-        if m.is_empty() { "context-compact" } else { m }
+        if m.is_empty() {
+            "context-compact"
+        } else {
+            m
+        }
     } else {
         text(&msg["model"])
     };
@@ -128,7 +149,11 @@ fn qoder(source: &mut Source, record: &Value) -> Option<()> {
         non_empty(record, &["uuid"]).to_owned()
     } else {
         let id = non_empty(msg, &["id"]).to_owned();
-        if id.is_empty() { non_empty(record, &["uuid"]).to_owned() } else { id }
+        if id.is_empty() {
+            non_empty(record, &["uuid"]).to_owned()
+        } else {
+            id
+        }
     };
     let id = if id.is_empty() {
         format!("{}:{}:compact", session, at)
@@ -150,8 +175,15 @@ fn codebuddy(source: &mut Source, record: &Value) -> Option<()> {
         return Some(());
     };
     let at = ms_from_any(&record["timestamp"])?;
-    let [input, output, total, read] =
-        counts(usage, ["input_tokens", "output_tokens", "total_tokens", "cache_read_input_tokens"])?;
+    let [input, output, total, read] = counts(
+        usage,
+        [
+            "input_tokens",
+            "output_tokens",
+            "total_tokens",
+            "cache_read_input_tokens",
+        ],
+    )?;
     let total = if total > 0 { total } else { input + output };
     if total == 0 {
         return Some(());
@@ -179,8 +211,16 @@ fn codebuddy(source: &mut Source, record: &Value) -> Option<()> {
         first: None,
     };
     let id = non_empty(pd, &["messageId"]);
-    let id = if id.is_empty() { non_empty(msg, &["id"]) } else { id };
-    let id = if id.is_empty() { non_empty(record, &["id", "uuid", "callId"]) } else { id };
+    let id = if id.is_empty() {
+        non_empty(msg, &["id"])
+    } else {
+        id
+    };
+    let id = if id.is_empty() {
+        non_empty(record, &["id", "uuid", "callId"])
+    } else {
+        id
+    };
     let id = if id.is_empty() {
         format!("{}:{}", session, at)
     } else {
@@ -221,11 +261,15 @@ fn generic(source: &mut Source, provider: &str, record: &Value) -> Option<()> {
         )
     });
     let (input, output, read, write, total) = if let Some((p, c, cached)) = openai {
-        let total = num(usage, &["total_tokens"]).filter(|t| *t > 0).unwrap_or(p + c);
+        let total = num(usage, &["total_tokens"])
+            .filter(|t| *t > 0)
+            .unwrap_or(p + c);
         (p, c, cached, 0, total)
     } else if let Some((i, o, r, w)) = anthropic {
         let input = i + r + w;
-        let total = num(usage, &["total_tokens"]).filter(|t| *t > 0).unwrap_or(input + o);
+        let total = num(usage, &["total_tokens"])
+            .filter(|t| *t > 0)
+            .unwrap_or(input + o);
         (input, o, r, w, total)
     } else {
         return Some(());
@@ -238,11 +282,18 @@ fn generic(source: &mut Source, provider: &str, record: &Value) -> Option<()> {
         return Some(());
     };
     let session = non_empty(record, &["sessionId", "session_id"]);
-    let model = non_empty(msg, &["model"])
-        .to_owned();
-    let model = if model.is_empty() { non_empty(record, &["model"]).to_owned() } else { model };
+    let model = non_empty(msg, &["model"]).to_owned();
+    let model = if model.is_empty() {
+        non_empty(record, &["model"]).to_owned()
+    } else {
+        model
+    };
     let row = Row {
-        session_tag: if session.is_empty() { 0 } else { session_tag(session) },
+        session_tag: if session.is_empty() {
+            0
+        } else {
+            session_tag(session)
+        },
         provider: provider.into(),
         project: project(non_empty(record, &["cwd"])),
         model,
@@ -256,7 +307,11 @@ fn generic(source: &mut Source, provider: &str, record: &Value) -> Option<()> {
         first: num(usage, &["first_token_ms"]).map(|v| v as i64),
     };
     let id = non_empty(msg, &["id"]);
-    let id = if id.is_empty() { non_empty(record, &["id", "uuid"]) } else { id };
+    let id = if id.is_empty() {
+        non_empty(record, &["id", "uuid"])
+    } else {
+        id
+    };
     let id = if id.is_empty() {
         format!("{}:{}", session, at)
     } else {
@@ -363,21 +418,44 @@ mod tests {
         let list = rows(&source);
         assert_eq!(list.len(), 1);
         let r = list[0];
-        assert_eq!((r.provider.as_str(), r.model.as_str(), r.total), ("qwen", "qwen3.8-max", 8154));
+        assert_eq!(
+            (r.provider.as_str(), r.model.as_str(), r.total),
+            ("qwen", "qwen3.8-max", 8154)
+        );
         assert_eq!((r.input, r.output, r.read, r.write), (8085, 69, 12, 0));
         assert_eq!((r.duration, r.first), (Some(2831), None));
         assert_eq!(r.session_tag, session_tag("s1"));
-        assert_eq!(r.at, DateTime::parse_from_rfc3339("2026-12-17T08:58:40.151Z").unwrap().timestamp_millis());
+        assert_eq!(
+            r.at,
+            DateTime::parse_from_rfc3339("2026-12-17T08:58:40.151Z")
+                .unwrap()
+                .timestamp_millis()
+        );
     }
 
     #[test]
     fn qwen_total_falls_back_when_missing_and_bad_lines_rejected() {
         let mut source = Source::default();
-        record(&mut source, "qwen", &json!({"id":"a","timestamp":"2026-12-17T08:00:00Z","inputTokens":10,"outputTokens":5})).unwrap();
+        record(
+            &mut source,
+            "qwen",
+            &json!({"id":"a","timestamp":"2026-12-17T08:00:00Z","inputTokens":10,"outputTokens":5}),
+        )
+        .unwrap();
         assert_eq!(rows(&source)[0].total, 15);
         // 缺时间戳 → None（计入异常）
-        assert!(record(&mut source, "qwen", &json!({"id":"b","inputTokens":1,"outputTokens":1})).is_none());
-        assert!(record(&mut source, "qwen", &json!({"id":"c","timestamp":"2026-12-17T08:00:00Z","inputTokens":"bad"})).is_none());
+        assert!(record(
+            &mut source,
+            "qwen",
+            &json!({"id":"b","inputTokens":1,"outputTokens":1})
+        )
+        .is_none());
+        assert!(record(
+            &mut source,
+            "qwen",
+            &json!({"id":"c","timestamp":"2026-12-17T08:00:00Z","inputTokens":"bad"})
+        )
+        .is_none());
     }
 
     #[test]
@@ -390,14 +468,22 @@ mod tests {
         assert_eq!(list.len(), 1);
         let r = list[0];
         assert_eq!(r.provider, "qoder-cn");
-        assert_eq!((r.input, r.output, r.read, r.write, r.total), (155, 20, 50, 5, 175));
+        assert_eq!(
+            (r.input, r.output, r.read, r.write, r.total),
+            (155, 20, 50, 5, 175)
+        );
         assert_eq!((r.project.as_str(), r.model.as_str()), ("demo", "qwen-max"));
         // 全 0 usage（本机 Qoder CN 现状）不入库
         let zero = json!({"type":"assistant","uuid":"u2","timestamp":"2026-12-01T02:00:00Z","sessionId":"q1","message":{"id":"msg_2","model":"qwen-max","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}});
         record(&mut source, "qoder-cn", &zero).unwrap();
         assert_eq!(rows(&source).len(), 1);
         // 非 assistant 行忽略
-        record(&mut source, "qoder-cn", &json!({"type":"user","message":{"usage":{"input_tokens":1,"output_tokens":1}}})).unwrap();
+        record(
+            &mut source,
+            "qoder-cn",
+            &json!({"type":"user","message":{"usage":{"input_tokens":1,"output_tokens":1}}}),
+        )
+        .unwrap();
         assert_eq!(rows(&source).len(), 1);
         // 本机真实格式：assistant usage 全 0，context compact 的 compactUsage 才是有效消耗
         let compact = json!({"type":"system","uuid":"sys_1","subtype":"compact_boundary","timestamp":"2026-12-17T11:21:27.564Z",
@@ -406,9 +492,18 @@ mod tests {
         record(&mut source, "qoder-cn", &compact).unwrap();
         let list = rows(&source);
         assert_eq!(list.len(), 2);
-        let c = list.iter().find(|r| r.model == "context-compact").expect("compact row");
-        assert_eq!((c.input, c.output, c.read, c.total), (335057, 8138, 166959, 343195));
-        assert_eq!((c.provider.as_str(), c.project.as_str()), ("qoder-cn", "demo"));
+        let c = list
+            .iter()
+            .find(|r| r.model == "context-compact")
+            .expect("compact row");
+        assert_eq!(
+            (c.input, c.output, c.read, c.total),
+            (335057, 8138, 166959, 343195)
+        );
+        assert_eq!(
+            (c.provider.as_str(), c.project.as_str()),
+            ("qoder-cn", "demo")
+        );
     }
 
     #[test]
@@ -421,8 +516,14 @@ mod tests {
         let list = rows(&source);
         assert_eq!(list.len(), 1);
         let r = list[0];
-        assert_eq!((r.provider.as_str(), r.model.as_str(), r.project.as_str()), ("codebuddy", "deepseek-v4.1-flash", "app"));
-        assert_eq!((r.input, r.output, r.read, r.total), (47211, 218, 43776, 47429));
+        assert_eq!(
+            (r.provider.as_str(), r.model.as_str(), r.project.as_str()),
+            ("codebuddy", "deepseek-v4.1-flash", "app")
+        );
+        assert_eq!(
+            (r.input, r.output, r.read, r.total),
+            (47211, 218, 43776, 47429)
+        );
         assert_eq!(r.at, 1797575207288);
         // 同一 messageId 重放保留较大读数，不重复计数
         let mut higher = line.clone();
@@ -448,7 +549,16 @@ mod tests {
         assert_eq!(list.len(), 2);
         assert_eq!((list[0].provider.as_str(), list[0].total), ("kimi", 1050));
         assert_eq!((list[0].read, list[0].input), (400, 1000));
-        assert_eq!((list[1].provider.as_str(), list[1].input, list[1].output, list[1].read, list[1].total), ("minimax", 300, 30, 100, 330));
+        assert_eq!(
+            (
+                list[1].provider.as_str(),
+                list[1].input,
+                list[1].output,
+                list[1].read,
+                list[1].total
+            ),
+            ("minimax", 300, 30, 100, 330)
+        );
     }
 
     #[test]
@@ -475,8 +585,14 @@ mod tests {
         let list = rows(&source);
         assert_eq!(list.len(), 1);
         let r = list[0];
-        assert_eq!((r.provider.as_str(), r.model.as_str(), r.project.as_str()), ("dsh", "deepseek-flash", "deepseek-account"));
-        assert_eq!((r.input, r.read, r.write, r.output, r.total), (4194408, 4144384, 0, 58367, 4252775));
+        assert_eq!(
+            (r.provider.as_str(), r.model.as_str(), r.project.as_str()),
+            ("dsh", "deepseek-flash", "deepseek-account")
+        );
+        assert_eq!(
+            (r.input, r.read, r.write, r.output, r.total),
+            (4194408, 4144384, 0, 58367, 4252775)
+        );
         let expected = local_midnight_ms(NaiveDate::from_ymd_opt(2026, 10, 14).unwrap()).unwrap();
         assert_eq!(r.at, expected);
         assert_eq!(r.duration, None);
@@ -523,7 +639,8 @@ mod tests {
         let zd = root.join("zcode-desktop");
         std::fs::create_dir_all(&zd).unwrap();
         let db = rusqlite::Connection::open(zd.join("tasks-index.sqlite")).unwrap();
-        db.execute_batch("CREATE TABLE tasks(task_id TEXT); INSERT INTO tasks VALUES('t');").unwrap();
+        db.execute_batch("CREATE TABLE tasks(task_id TEXT); INSERT INTO tasks VALUES('t');")
+            .unwrap();
         drop(db);
         // ZCode CLI：<root>/zcode-cli/cli/db/db.sqlite
         let zc = root.join("zcode-cli");
@@ -576,14 +693,20 @@ mod tests {
         eprintln!("REAL_SCAN_COUNT={count:?}");
         eprintln!("REAL_SCAN_TOTAL={total:?}");
         eprintln!("REAL_SCAN_ISSUES={}", scanner.errors);
-        assert!(count.contains_key("zcode-cli"), "本机应至少有 ZCode CLI 库记录");
+        assert!(
+            count.contains_key("zcode-cli"),
+            "本机应至少有 ZCode CLI 库记录"
+        );
     }
 
     #[test]
     fn ms_from_any_normalizes_seconds_and_milliseconds() {
         assert_eq!(ms_from_any(&json!(1700000000)), Some(1_700_000_000_000));
         assert_eq!(ms_from_any(&json!(1797575207288i64)), Some(1797575207288));
-        assert_eq!(ms_from_any(&json!("2026-12-17T08:58:40.151Z")), Some(1_797_497_920_151));
+        assert_eq!(
+            ms_from_any(&json!("2026-12-17T08:58:40.151Z")),
+            Some(1_797_497_920_151)
+        );
         assert_eq!(ms_from_any(&json!("not-a-time")), None);
     }
 }

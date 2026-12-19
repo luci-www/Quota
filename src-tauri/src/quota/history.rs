@@ -49,14 +49,19 @@ fn window_status_text(status: WindowStatus) -> &'static str {
 /// 打开（并在需要时创建/迁移）`dir/quota.db`。
 pub fn open(dir: &Path) -> Result<Connection, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
-    let mut conn = Connection::open(dir.join("quota.db")).map_err(|e| format!("打开额度历史库失败: {e}"))?;
-    conn.busy_timeout(Duration::from_secs(3)).map_err(|e| e.to_string())?;
+    let mut conn =
+        Connection::open(dir.join("quota.db")).map_err(|e| format!("打开额度历史库失败: {e}"))?;
+    conn.busy_timeout(Duration::from_secs(3))
+        .map_err(|e| e.to_string())?;
     migrate(&mut conn)?;
     Ok(conn)
 }
 
 /// 一条成功且有窗口的快照 → 历史行（`status` 按本次峰值重算）。
-pub fn build_history_row(snap: &Snapshot, at_secs: i64) -> Option<(String, i64, String, f64, String)> {
+pub fn build_history_row(
+    snap: &Snapshot,
+    at_secs: i64,
+) -> Option<(String, i64, String, f64, String)> {
     if snap.account_id.is_empty() || snap.error.is_some() || snap.stale || snap.windows.is_empty() {
         return None;
     }
@@ -76,7 +81,13 @@ pub fn build_history_row(snap: &Snapshot, at_secs: i64) -> Option<(String, i64, 
     }
     let json = serde_json::to_string(&windows).ok()?;
     let status = status_text(Status::normalize(max_percent)).to_string();
-    Some((snap.account_id.clone(), hour_bucket(at_secs), status, max_percent, json))
+    Some((
+        snap.account_id.clone(),
+        hour_bucket(at_secs),
+        status,
+        max_percent,
+        json,
+    ))
 }
 
 const UPSERT_SQL: &str = "INSERT INTO quota_history (account_id, captured_at, status, max_percent, windows_json, created_at)
@@ -87,8 +98,15 @@ const UPSERT_SQL: &str = "INSERT INTO quota_history (account_id, captured_at, st
          windows_json = CASE WHEN excluded.max_percent >= quota_history.max_percent THEN excluded.windows_json ELSE quota_history.windows_json END";
 
 /// 写入一批快照的小时桶历史（同一事务）。返回写入/更新的行数。
-pub fn record_history(conn: &mut Connection, snapshots: &[Snapshot], at_secs: i64) -> Result<usize, String> {
-    let rows: Vec<_> = snapshots.iter().filter_map(|s| build_history_row(s, at_secs)).collect();
+pub fn record_history(
+    conn: &mut Connection,
+    snapshots: &[Snapshot],
+    at_secs: i64,
+) -> Result<usize, String> {
+    let rows: Vec<_> = snapshots
+        .iter()
+        .filter_map(|s| build_history_row(s, at_secs))
+        .collect();
     if rows.is_empty() {
         return Ok(0);
     }
@@ -96,8 +114,15 @@ pub fn record_history(conn: &mut Connection, snapshots: &[Snapshot], at_secs: i6
     {
         let mut stmt = tx.prepare(UPSERT_SQL).map_err(|e| e.to_string())?;
         for (account_id, captured_at, status, max_percent, windows_json) in &rows {
-            stmt.execute(params![account_id, captured_at, status, max_percent, windows_json, at_secs])
-                .map_err(|e| e.to_string())?;
+            stmt.execute(params![
+                account_id,
+                captured_at,
+                status,
+                max_percent,
+                windows_json,
+                at_secs
+            ])
+            .map_err(|e| e.to_string())?;
         }
     }
     tx.commit().map_err(|e| e.to_string())?;
@@ -105,18 +130,32 @@ pub fn record_history(conn: &mut Connection, snapshots: &[Snapshot], at_secs: i6
 }
 
 /// 查询某账号最近 `days` 天的历史（默认 30，上限 90，按时间升序）。
-pub fn list_history(conn: &Connection, account_id: &str, days: i64, at_secs: i64) -> Result<Vec<HistoryPoint>, String> {
+pub fn list_history(
+    conn: &Connection,
+    account_id: &str,
+    days: i64,
+    at_secs: i64,
+) -> Result<Vec<HistoryPoint>, String> {
     if account_id.is_empty() {
         return Ok(Vec::new());
     }
-    let days = if days <= 0 { HISTORY_DEFAULT_DAYS } else { days.min(HISTORY_MAX_DAYS) };
+    let days = if days <= 0 {
+        HISTORY_DEFAULT_DAYS
+    } else {
+        days.min(HISTORY_MAX_DAYS)
+    };
     let since = at_secs - days * 86400;
     let mut stmt = conn
         .prepare("SELECT captured_at, status, max_percent, windows_json FROM quota_history WHERE account_id = ?1 AND captured_at >= ?2 ORDER BY captured_at ASC")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![account_id, since], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, f64>(2)?, row.get::<_, String>(3)?))
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, f64>(2)?,
+                row.get::<_, String>(3)?,
+            ))
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
@@ -127,30 +166,58 @@ pub fn list_history(conn: &Connection, account_id: &str, days: i64, at_secs: i64
         } else {
             serde_json::from_str(&windows_json).unwrap_or_default()
         };
-        out.push(HistoryPoint { captured_at, status, max_percent, windows });
+        out.push(HistoryPoint {
+            captured_at,
+            status,
+            max_percent,
+            windows,
+        });
     }
     Ok(out)
 }
 
 /// 删除超过保留期的历史，返回删除行数。
-pub fn prune_history(conn: &Connection, at_secs: i64, retention_secs: i64) -> Result<usize, String> {
-    let retention = if retention_secs <= 0 { HISTORY_RETENTION_SECS } else { retention_secs };
-    conn.execute("DELETE FROM quota_history WHERE captured_at < ?1", params![at_secs - retention])
-        .map_err(|e| e.to_string())
+pub fn prune_history(
+    conn: &Connection,
+    at_secs: i64,
+    retention_secs: i64,
+) -> Result<usize, String> {
+    let retention = if retention_secs <= 0 {
+        HISTORY_RETENTION_SECS
+    } else {
+        retention_secs
+    };
+    conn.execute(
+        "DELETE FROM quota_history WHERE captured_at < ?1",
+        params![at_secs - retention],
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::quota::types::{ProviderError, QuotaWindow};
     use crate::quota::types::ErrorCode;
+    use crate::quota::types::{ProviderError, QuotaWindow};
 
     fn snap(account: &str, windows: Vec<QuotaWindow>) -> Snapshot {
-        Snapshot { account_id: account.into(), provider: "openrouter".into(), windows, ..Default::default() }
+        Snapshot {
+            account_id: account.into(),
+            provider: "openrouter".into(),
+            windows,
+            ..Default::default()
+        }
     }
 
     fn win(key: &str, percent: f64, status: WindowStatus, reset_at: Option<i64>) -> QuotaWindow {
-        QuotaWindow { key: key.into(), label: "5 小时".into(), used_percent: percent, status, reset_at, ..Default::default() }
+        QuotaWindow {
+            key: key.into(),
+            label: "5 小时".into(),
+            used_percent: percent,
+            status,
+            reset_at,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -158,10 +225,37 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         migrate(&mut conn).unwrap();
         let at = 1_763_000_900;
-        assert_eq!(record_history(&mut conn, &[snap("a", vec![win("5h", 20.0, WindowStatus::Ok, Some(1))])], at).unwrap(), 1);
-        assert_eq!(record_history(&mut conn, &[snap("a", vec![win("5h", 85.0, WindowStatus::Warning, Some(1))])], at + 100).unwrap(), 1);
+        assert_eq!(
+            record_history(
+                &mut conn,
+                &[snap("a", vec![win("5h", 20.0, WindowStatus::Ok, Some(1))])],
+                at
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            record_history(
+                &mut conn,
+                &[snap(
+                    "a",
+                    vec![win("5h", 85.0, WindowStatus::Warning, Some(1))]
+                )],
+                at + 100
+            )
+            .unwrap(),
+            1
+        );
         // 较低值不覆盖峰值
-        assert_eq!(record_history(&mut conn, &[snap("a", vec![win("5h", 5.0, WindowStatus::Ok, Some(1))])], at + 200).unwrap(), 1);
+        assert_eq!(
+            record_history(
+                &mut conn,
+                &[snap("a", vec![win("5h", 5.0, WindowStatus::Ok, Some(1))])],
+                at + 200
+            )
+            .unwrap(),
+            1
+        );
         let points = list_history(&conn, "a", 1, at + 3600).unwrap();
         assert_eq!(points.len(), 1);
         assert_eq!(points[0].max_percent, 85.0);
@@ -178,12 +272,20 @@ mod tests {
         stale.stale = true;
         let rows = record_history(
             &mut conn,
-            &[errored, stale, snap("a", vec![]), snap("", vec![win("5h", 99.0, WindowStatus::Warning, None)])],
+            &[
+                errored,
+                stale,
+                snap("a", vec![]),
+                snap("", vec![win("5h", 99.0, WindowStatus::Warning, None)]),
+            ],
             at,
         )
         .unwrap();
         assert_eq!(rows, 0);
-        assert_eq!(list_history(&conn, "a", 1, at + 3600).unwrap()[0].max_percent, 85.0);
+        assert_eq!(
+            list_history(&conn, "a", 1, at + 3600).unwrap()[0].max_percent,
+            85.0
+        );
     }
 
     #[test]
@@ -191,8 +293,27 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         migrate(&mut conn).unwrap();
         let at = 1_763_000_000;
-        record_history(&mut conn, &[snap("a", vec![win("5h", 100.0, WindowStatus::Exceeded, None)])], at).unwrap();
-        record_history(&mut conn, &[snap("a", vec![win("5h", 100.0, WindowStatus::Ok, None), win("w", 100.0, WindowStatus::Ok, None)])], at + 10).unwrap();
+        record_history(
+            &mut conn,
+            &[snap(
+                "a",
+                vec![win("5h", 100.0, WindowStatus::Exceeded, None)],
+            )],
+            at,
+        )
+        .unwrap();
+        record_history(
+            &mut conn,
+            &[snap(
+                "a",
+                vec![
+                    win("5h", 100.0, WindowStatus::Ok, None),
+                    win("w", 100.0, WindowStatus::Ok, None),
+                ],
+            )],
+            at + 10,
+        )
+        .unwrap();
         let p = &list_history(&conn, "a", 1, at + 3600).unwrap()[0];
         assert_eq!(p.status, "exceeded");
         assert_eq!(p.windows.len(), 2, "equal peak overwrites windows_json");
@@ -203,14 +324,37 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         migrate(&mut conn).unwrap();
         let now = 1_763_000_000i64;
-        record_history(&mut conn, &[snap("a", vec![win("5h", 10.0, WindowStatus::Ok, None)])], now - 40 * 86400).unwrap();
-        record_history(&mut conn, &[snap("a", vec![win("5h", 20.0, WindowStatus::Ok, None)])], now - 2 * 86400).unwrap();
-        record_history(&mut conn, &[snap("a", vec![win("5h", 30.0, WindowStatus::Ok, None)])], now).unwrap();
-        assert_eq!(list_history(&conn, "a", 0, now).unwrap().len(), 2, "default 30 days excludes 40-day-old row");
+        record_history(
+            &mut conn,
+            &[snap("a", vec![win("5h", 10.0, WindowStatus::Ok, None)])],
+            now - 40 * 86400,
+        )
+        .unwrap();
+        record_history(
+            &mut conn,
+            &[snap("a", vec![win("5h", 20.0, WindowStatus::Ok, None)])],
+            now - 2 * 86400,
+        )
+        .unwrap();
+        record_history(
+            &mut conn,
+            &[snap("a", vec![win("5h", 30.0, WindowStatus::Ok, None)])],
+            now,
+        )
+        .unwrap();
+        assert_eq!(
+            list_history(&conn, "a", 0, now).unwrap().len(),
+            2,
+            "default 30 days excludes 40-day-old row"
+        );
         assert_eq!(list_history(&conn, "a", 90, now).unwrap().len(), 3);
         assert!(list_history(&conn, "a", 1, now).unwrap().len() == 1);
         assert!(list_history(&conn, "missing", 30, now).unwrap().is_empty());
-        assert_eq!(prune_history(&conn, now, 0).unwrap(), 1, "40-day-old row pruned by 30-day retention");
+        assert_eq!(
+            prune_history(&conn, now, 0).unwrap(),
+            1,
+            "40-day-old row pruned by 30-day retention"
+        );
         assert_eq!(list_history(&conn, "a", 90, now).unwrap().len(), 2);
     }
 

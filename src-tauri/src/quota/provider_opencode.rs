@@ -6,7 +6,7 @@ use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
     CredentialKind, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status, WindowStatus,
 };
-use crate::quota::util::{clamp_percent, now, normalize_window_status, parse_flex_time};
+use crate::quota::util::{clamp_percent, normalize_window_status, now, parse_flex_time};
 use serde_json::Value;
 
 static OPENCODE: OpencodeProvider = OpencodeProvider;
@@ -27,9 +27,15 @@ pub fn opencode_summary(monthly_percent: f64) -> String {
     if monthly_percent >= 100.0 {
         text_args("quota.summary.monthly-quota-exhausted", &[])
     } else if monthly_percent >= 80.0 {
-        tr_args("quota.summary.monthly-quota-low", &[format!("{monthly_percent:.0}")])
+        tr_args(
+            "quota.summary.monthly-quota-low",
+            &[format!("{monthly_percent:.0}")],
+        )
     } else {
-        tr_args("quota.summary.quota-sufficient", &[format!("{:.0}", 100.0 - monthly_percent)])
+        tr_args(
+            "quota.summary.quota-sufficient",
+            &[format!("{:.0}", 100.0 - monthly_percent)],
+        )
     }
 }
 
@@ -45,9 +51,16 @@ pub fn parse_opencode(value: &Value) -> Result<Snapshot, ProviderError> {
     let usage = value.get("usage").cloned().unwrap_or(Value::Null);
     let read = |key: &str| -> (String, f64, Option<i64>) {
         let w = usage.get(key).cloned().unwrap_or(Value::Null);
-        let status = w.get("status").and_then(Value::as_str).unwrap_or_default().to_string();
+        let status = w
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         let percent = w.get("percent").and_then(Value::as_f64).unwrap_or(0.0);
-        let reset = w.get("resetsAt").and_then(Value::as_str).and_then(parse_flex_time);
+        let reset = w
+            .get("resetsAt")
+            .and_then(Value::as_str)
+            .and_then(parse_flex_time);
         (status, percent, reset)
     };
     let (rolling_status, rolling_percent_raw, rolling_reset) = read("rolling");
@@ -58,7 +71,10 @@ pub fn parse_opencode(value: &Value) -> Result<Snapshot, ProviderError> {
     let (rolling_percent, weekly_percent) = if monthly_percent_raw >= 100.0 {
         (100.0, 100.0)
     } else {
-        (clamp_percent(rolling_percent_raw), clamp_percent(weekly_percent_raw))
+        (
+            clamp_percent(rolling_percent_raw),
+            clamp_percent(weekly_percent_raw),
+        )
     };
     let monthly_window_status = normalize_window_status(&monthly_status, monthly_percent);
     let windows = vec![
@@ -111,11 +127,16 @@ impl Provider for OpencodeProvider {
         let auth = format!("Bearer {key}");
         let url = format!(
             "{}/zen/go/v1/usage",
-            ctx.endpoints.base("https://opencode.ai").trim_end_matches('/')
+            ctx.endpoints
+                .base("https://opencode.ai")
+                .trim_end_matches('/')
         );
         let value = get_json(
             &url,
-            &[("Authorization", auth.as_str()), ("User-Agent", "QuotaPanel-Quota/1.0")],
+            &[
+                ("Authorization", auth.as_str()),
+                ("User-Agent", "QuotaPanel-Quota/1.0"),
+            ],
             &[key],
         )?;
         parse_opencode(&value)
@@ -133,7 +154,10 @@ mod tests {
 
     #[test]
     fn summary_tiers() {
-        assert_eq!(opencode_summary(100.0), "月度额度已用尽，等待重置后可继续使用");
+        assert_eq!(
+            opencode_summary(100.0),
+            "月度额度已用尽，等待重置后可继续使用"
+        );
         assert_eq!(opencode_summary(80.0), "月度额度已用 80%，余量偏低");
         assert_eq!(opencode_summary(25.0), "额度充足，月度剩余 75%");
     }

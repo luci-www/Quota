@@ -32,7 +32,6 @@ use windows_sys::Win32::{
     System::Threading::CreateMutexW,
 };
 
-#[tauri::command]
 fn panel_visible(app: AppHandle) -> bool {
     app.get_webview_window("main")
         .is_some_and(|w| w.is_visible().unwrap_or(false))
@@ -100,16 +99,6 @@ fn provider_home(provider: String) -> Result<(), String> {
     };
     std::process::Command::new("explorer.exe")
         .arg(url)
-        .spawn()
-        .map(|_| ())
-        .map_err(|_| "无法打开平台页面".into())
-}
-#[tauri::command]
-fn project_home() -> Result<(), String> {
-    // 决策：新仓库/开源待定，不保留上游 TokenMeter 项目主页外链。
-    return Err("项目主页将在新仓库发布后提供".into());
-    #[allow(unreachable_code)]
-    std::process::Command::new("explorer.exe")
         .spawn()
         .map(|_| ())
         .map_err(|_| "无法打开平台页面".into())
@@ -241,7 +230,6 @@ fn main() {
         .invoke_handler({
             let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
                 localize_tray,
-                project_home,
                 provider_home,
                 login::start_login,
                 login::cancel_login,
@@ -250,9 +238,7 @@ fn main() {
                 show_panel,
                 panel_set_position,
                 close_program,
-                panel_visible,
                 surface::apply_surface,
-                surface::window_dragging,
                 rendered,
                 scan_usage,
                 local_report,
@@ -280,7 +266,6 @@ fn main() {
                 quota::commands::quota_browser_open,
                 quota::commands::quota_browser_complete,
                 quota::commands::quota_browser_state,
-                quota::commands::quota_history,
                 quota::commands::quota_webhook_test
             ];
             move |call: tauri::ipc::Invoke<tauri::Wry>| {

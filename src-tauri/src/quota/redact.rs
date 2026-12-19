@@ -18,7 +18,8 @@ fn is_token_char(b: u8) -> bool {
 fn sensitive_key(key: &str) -> bool {
     matches!(
         key.to_ascii_lowercase().as_str(),
-        "key" | "api_key"
+        "key"
+            | "api_key"
             | "api-key"
             | "apikey"
             | "token"
@@ -146,14 +147,23 @@ mod tests {
     #[test]
     fn masks_known_secret_values_and_bearer_tokens() {
         assert_eq!(
-            redact_detail("401 invalid key sk-or-v1-abcdef123456", &["sk-or-v1-abcdef123456"]),
+            redact_detail(
+                "401 invalid key sk-test-placeholder-000000000000",
+                &["sk-test-placeholder-000000000000"]
+            ),
             "401 invalid key ***"
         );
         assert_eq!(
-            redact_detail("upstream said: Authorization: Bearer abc.def.ghi failed", &[]),
+            redact_detail(
+                "upstream said: Authorization: Bearer abc.def.ghi failed",
+                &[]
+            ),
             "upstream said: Authorization: Bearer *** failed"
         );
-        assert_eq!(redact_detail("unauthorized: Bearer sk-test-1234", &[]), "unauthorized: Bearer ***");
+        assert_eq!(
+            redact_detail("unauthorized: Bearer sk-test-1234", &[]),
+            "unauthorized: Bearer ***"
+        );
     }
 
     #[test]
@@ -161,7 +171,10 @@ mod tests {
         let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF123";
         assert!(!redact_detail(&format!("invalid {jwt}"), &[]).contains("eyJ"));
         let long = "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6";
-        assert_eq!(redact_detail(&format!("token={long} rejected"), &[]), "token=*** rejected");
+        assert_eq!(
+            redact_detail(&format!("token={long} rejected"), &[]),
+            "token=*** rejected"
+        );
         assert!(!redact_detail(&format!("value {long} rejected"), &[]).contains(long));
         assert_eq!(redact_detail("ghp_abcdef1234567890 x", &[]), "*** x");
     }
@@ -169,7 +182,10 @@ mod tests {
     #[test]
     fn masks_url_query_and_userinfo() {
         assert_eq!(
-            redact_detail("GET https://api.example.com/v1/x?api_key=abc123&team=1 failed", &[]),
+            redact_detail(
+                "GET https://api.example.com/v1/x?api_key=abc123&team=1 failed",
+                &[]
+            ),
             "GET https://api.example.com/v1/x?*** failed"
         );
         assert_eq!(
@@ -180,19 +196,34 @@ mod tests {
 
     #[test]
     fn keeps_plain_error_text_and_truncates() {
-        assert_eq!(redact_detail("rate limit exceeded, retry later", &[]), "rate limit exceeded, retry later");
-        assert_eq!(redact_detail("line1\nline2\t\tline3", &[]), "line1 line2 line3");
+        assert_eq!(
+            redact_detail("rate limit exceeded, retry later", &[]),
+            "rate limit exceeded, retry later"
+        );
+        assert_eq!(
+            redact_detail("line1\nline2\t\tline3", &[]),
+            "line1 line2 line3"
+        );
         let long = "x ".repeat(400);
         let got = redact_detail(&long, &[]);
         assert_eq!(got.chars().count(), MAX_CHARS + 1);
         assert!(got.ends_with('…'));
         // 短于 4 个字符的 "凭据" 不做整体替换，避免误伤正常文本。
-        assert_eq!(redact_detail("bad key 'ab' for team", &["ab"]), "bad key 'ab' for team");
+        assert_eq!(
+            redact_detail("bad key 'ab' for team", &["ab"]),
+            "bad key 'ab' for team"
+        );
     }
 
     #[test]
     fn does_not_mask_ordinary_words_or_short_numbers() {
-        assert_eq!(redact_detail("HTTP 429: too many requests", &[]), "HTTP 429: too many requests");
-        assert_eq!(redact_detail("plan limit reached (10.00/10.00)", &[]), "plan limit reached (10.00/10.00)");
+        assert_eq!(
+            redact_detail("HTTP 429: too many requests", &[]),
+            "HTTP 429: too many requests"
+        );
+        assert_eq!(
+            redact_detail("plan limit reached (10.00/10.00)", &[]),
+            "plan limit reached (10.00/10.00)"
+        );
     }
 }

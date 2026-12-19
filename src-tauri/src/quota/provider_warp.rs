@@ -4,7 +4,8 @@ use crate::quota::http::{expect_json, post_json_raw};
 use crate::quota::i18n::{text, text_args, tr_args};
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status,
+    WindowStatus,
 };
 use crate::quota::util::{as_f64, as_text, now, parse_flex_time, percent_from_used, truncate};
 use serde_json::{json, Value};
@@ -16,7 +17,11 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "Warp",
     description: "provider.warp.description",
     credential: CredentialKind::ApiKey,
-    fields: &[FieldSpec::secret("API_KEY", "API Key", "provider.warp.keyHint")],
+    fields: &[FieldSpec::secret(
+        "API_KEY",
+        "API Key",
+        "provider.warp.keyHint",
+    )],
     key_optional: false,
     docs_url: "https://www.warp.dev",
 };
@@ -55,7 +60,12 @@ pub const WARP_QUERY: &str = r#"query GetRequestLimitInfo($requestContext: Reque
 
 /// 兼容布尔、数字与字符串三种形态；非法值报错（对齐 Go `warpBool.UnmarshalJSON`）。
 pub fn warp_bool(value: Option<&Value>) -> Result<bool, ProviderError> {
-    let invalid = || ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.warp.invalid-boolean-value"));
+    let invalid = || {
+        ProviderError::with_detail(
+            ErrorCode::InvalidResponse,
+            text("error.warp.invalid-boolean-value"),
+        )
+    };
     match value {
         None | Some(Value::Null) => Ok(false),
         Some(Value::Bool(b)) => Ok(*b),
@@ -100,12 +110,24 @@ fn sum_grants(user: &Value, target: &mut Vec<Value>) {
 pub fn parse_warp(response: &Value) -> Result<Snapshot, ProviderError> {
     if let Some(errors) = response.get("errors").and_then(Value::as_array) {
         if let Some(first) = errors.first() {
-            let message = first.get("message").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+            let message = first
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_string();
             let lower = message.to_lowercase();
             if lower.contains("unauthorized") || lower.contains("authentication") {
-                return Err(ProviderError::with_detail(ErrorCode::AuthExpired, text("error.warp.api-key-invalid-expired")));
+                return Err(ProviderError::with_detail(
+                    ErrorCode::AuthExpired,
+                    text("error.warp.api-key-invalid-expired"),
+                ));
             }
-            let message = if message.is_empty() { text("error.warp.graphql-failed") } else { message };
+            let message = if message.is_empty() {
+                text("error.warp.graphql-failed")
+            } else {
+                message
+            };
             return Err(ProviderError::with_detail(
                 ErrorCode::ApiError,
                 text_args("error.warp.query-failed", &[truncate(&message, 200)]),
@@ -117,7 +139,10 @@ pub fn parse_warp(response: &Value) -> Result<Snapshot, ProviderError> {
         .and_then(|d| d.get("user"))
         .cloned()
         .unwrap_or(Value::Null);
-    let type_name = user_node.get("__typename").and_then(Value::as_str).unwrap_or_default();
+    let type_name = user_node
+        .get("__typename")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if !type_name.is_empty() && type_name != "UserOutput" {
         return Err(ProviderError::with_detail(
             ErrorCode::InvalidResponse,
@@ -148,7 +173,10 @@ pub fn parse_warp(response: &Value) -> Result<Snapshot, ProviderError> {
     } else if let Some(limit) = flex(info.get("requestLimit")).filter(|l| *l > 0.0) {
         let used = flex(info.get("requestsUsedSinceLastRefresh")).unwrap_or(0.0);
         let percent = percent_from_used(used, limit);
-        let reset_raw = info.get("nextRefreshTime").and_then(as_text).unwrap_or_default();
+        let reset_raw = info
+            .get("nextRefreshTime")
+            .and_then(as_text)
+            .unwrap_or_default();
         snap.windows.push(QuotaWindow {
             key: "monthly".into(),
             label: text("quota.window.monthly-requests"),
@@ -174,7 +202,10 @@ pub fn parse_warp(response: &Value) -> Result<Snapshot, ProviderError> {
     if !grants.is_empty() && (granted > 0.0 || remaining > 0.0) {
         snap.stats.push(Stat {
             label: text("quota.field.bonus-grants"),
-            value: tr_args("quota.field.remaining", &[format!("{remaining:.0}"), format!("{granted:.0}")]),
+            value: tr_args(
+                "quota.field.remaining",
+                &[format!("{remaining:.0}"), format!("{granted:.0}")],
+            ),
             muted: false,
         });
     }
@@ -202,7 +233,12 @@ impl Provider for WarpProvider {
         ctx.require(&INFO)?;
         let key = ctx.field("API_KEY");
         let auth = format!("Bearer {key}");
-        let url = format!("{}/graphql/v2?op=GetRequestLimitInfo", ctx.endpoints.base("https://app.warp.dev").trim_end_matches('/'));
+        let url = format!(
+            "{}/graphql/v2?op=GetRequestLimitInfo",
+            ctx.endpoints
+                .base("https://app.warp.dev")
+                .trim_end_matches('/')
+        );
         let os_name = "windows";
         let body = json!({
             "query": WARP_QUERY,
@@ -227,7 +263,10 @@ impl Provider for WarpProvider {
             ctx.timeout,
         )?;
         if matches!(response.status, 401 | 403) {
-            return Err(ProviderError::with_detail(response.error(&[key]).code, text("error.warp.api-key-invalid-expired")));
+            return Err(ProviderError::with_detail(
+                response.error(&[key]).code,
+                text("error.warp.api-key-invalid-expired"),
+            ));
         }
         let value = expect_json(response, &[key])?;
         parse_warp(&value)
@@ -252,8 +291,14 @@ mod tests {
         assert_eq!(warp_bool(Some(&json!(0))).unwrap(), false);
         assert_eq!(warp_bool(Some(&json!("YES"))).unwrap(), true);
         assert_eq!(warp_bool(Some(&json!("no"))).unwrap(), false);
-        assert_eq!(warp_bool(Some(&json!("maybe"))).unwrap_err().code, ErrorCode::InvalidResponse);
-        assert_eq!(warp_bool(Some(&json!(2))).unwrap_err().code, ErrorCode::InvalidResponse);
+        assert_eq!(
+            warp_bool(Some(&json!("maybe"))).unwrap_err().code,
+            ErrorCode::InvalidResponse
+        );
+        assert_eq!(
+            warp_bool(Some(&json!(2))).unwrap_err().code,
+            ErrorCode::InvalidResponse
+        );
     }
 
     #[test]
@@ -281,12 +326,32 @@ mod tests {
         assert_eq!(snap.stats[0].value, "不限量");
 
         let errors = json!({"errors": [{"message": "Unauthorized: bad token"}]});
-        assert_eq!(parse_warp(&errors).unwrap_err().code, ErrorCode::AuthExpired);
+        assert_eq!(
+            parse_warp(&errors).unwrap_err().code,
+            ErrorCode::AuthExpired
+        );
         let other = parse_warp(&json!({"errors": [{"message": "boom"}]})).unwrap_err();
         assert_eq!(other.code, ErrorCode::ApiError);
         assert!(other.detail.contains("boom"));
-        assert_eq!(parse_warp(&json!({"data": {"user": {"__typename": "Other"}}})).unwrap_err().code, ErrorCode::InvalidResponse);
-        assert_eq!(parse_warp(&json!({"data": {"user": {"user": {}}}})).unwrap_err().code, ErrorCode::InvalidResponse);
-        assert_eq!(parse_warp(&json!({"data": {"user": {"user": {"requestLimitInfo": {"isUnlimited": false}}}}})).unwrap_err().code, ErrorCode::InvalidResponse);
+        assert_eq!(
+            parse_warp(&json!({"data": {"user": {"__typename": "Other"}}}))
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidResponse
+        );
+        assert_eq!(
+            parse_warp(&json!({"data": {"user": {"user": {}}}}))
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidResponse
+        );
+        assert_eq!(
+            parse_warp(
+                &json!({"data": {"user": {"user": {"requestLimitInfo": {"isUnlimited": false}}}}})
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::InvalidResponse
+        );
     }
 }

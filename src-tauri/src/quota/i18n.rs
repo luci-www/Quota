@@ -53,7 +53,12 @@ pub fn format_placeholders(template: &str, args: &[String]) -> String {
                         let precision = spec
                             .split('.')
                             .nth(1)
-                            .map(|p| p.trim_end_matches('f').chars().take_while(|c| c.is_ascii_digit()).collect::<String>())
+                            .map(|p| {
+                                p.trim_end_matches('f')
+                                    .chars()
+                                    .take_while(|c| c.is_ascii_digit())
+                                    .collect::<String>()
+                            })
                             .and_then(|p| p.parse::<usize>().ok());
                         match (arg.trim().parse::<f64>(), precision) {
                             (Ok(v), Some(p)) => out.push_str(&format!("{v:.p$}")),
@@ -114,9 +119,15 @@ mod tests {
 
     #[test]
     fn formats_printf_style_placeholders() {
-        assert_eq!(format_placeholders("a %s b %d c %%", &["x".into(), "8".into()]), "a x b 8 c %");
+        assert_eq!(
+            format_placeholders("a %s b %d c %%", &["x".into(), "8".into()]),
+            "a x b 8 c %"
+        );
         assert_eq!(format_placeholders("%s %s", &["only".into()]), "only %s");
-        assert_eq!(format_placeholders("已用 %.0f%%", &["82.6".into()]), "已用 83%");
+        assert_eq!(
+            format_placeholders("已用 %.0f%%", &["82.6".into()]),
+            "已用 83%"
+        );
         assert_eq!(format_placeholders("$%.2f", &["1.5".into()]), "$1.50");
         let one = tr_args("quota.field.hours", &["5".into()]);
         assert!(one.contains('5'), "hours label = {one}");

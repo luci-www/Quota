@@ -109,7 +109,10 @@ pub(crate) fn parse_deepseek_token(raw: &str) -> Option<String> {
             let v: serde_json::Value = serde_json::from_str(&current).ok()?;
             current = v["value"].as_str()?.trim().to_string();
         } else if current.starts_with('"') && current.ends_with('"') && current.len() >= 2 {
-            current = serde_json::from_str::<String>(&current).ok()?.trim().to_string();
+            current = serde_json::from_str::<String>(&current)
+                .ok()?
+                .trim()
+                .to_string();
         } else {
             break;
         }
@@ -226,9 +229,13 @@ pub async fn finish_login(
     // 同时收集接口路径、用量页与站点根路径的 Cookie，避免会话 Cookie 的 Path
     // 不覆盖接口路径导致漏带。
     let dashboard = site.dashboard.parse::<Url>().map_err(|_| "登录地址无效")?;
-    let root = format!("{}://{}", dashboard.scheme(), dashboard.host_str().unwrap_or_default())
-        .parse::<Url>()
-        .map_err(|_| "登录地址无效")?;
+    let root = format!(
+        "{}://{}",
+        dashboard.scheme(),
+        dashboard.host_str().unwrap_or_default()
+    )
+    .parse::<Url>()
+    .map_err(|_| "登录地址无效")?;
     let mut pairs: Vec<(String, String)> = Vec::new();
     for target in [&destination, &dashboard, &root] {
         let cookies = window
@@ -277,9 +284,7 @@ pub async fn finish_login(
             "AUTH_EXPIRED" => {
                 "登录会话无效或已过期，请在独立登录窗口中重新登录后再点“验证并保存”".to_string()
             }
-            "NOT_CONFIGURED" => {
-                "未获取到平台登录凭据，请先在独立登录窗口中完成登录".to_string()
-            }
+            "NOT_CONFIGURED" => "未获取到平台登录凭据，请先在独立登录窗口中完成登录".to_string(),
             other => format!("会话验证未通过（{other}），请检查登录或手动填写"),
         });
     }
@@ -378,7 +383,10 @@ mod tests {
     }
     #[test]
     fn deepseek_token_accepts_raw_and_wrapped_values() {
-        assert_eq!(parse_deepseek_token("eyJhbGciOi.abc.def").as_deref(), Some("eyJhbGciOi.abc.def"));
+        assert_eq!(
+            parse_deepseek_token("eyJhbGciOi.abc.def").as_deref(),
+            Some("eyJhbGciOi.abc.def")
+        );
         assert_eq!(
             parse_deepseek_token(r#"{"value":"eyJhbGciOi.abc.def","__version":"0"}"#).as_deref(),
             Some("eyJhbGciOi.abc.def")

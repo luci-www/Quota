@@ -10,8 +10,8 @@ use windows_sys::{
     Win32::{
         Foundation::HWND,
         UI::WindowsAndMessaging::{
-            EnumWindows, FindWindowExW, FindWindowW, GetParent, GetWindowLongPtrW,
-            SetParent, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWLP_HWNDPARENT, SWP_FRAMECHANGED,
+            EnumWindows, FindWindowExW, FindWindowW, GetParent, GetWindowLongPtrW, SetParent,
+            SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GWL_EXSTYLE, SWP_FRAMECHANGED,
             SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_CHILD, WS_EX_APPWINDOW,
             WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
         },
@@ -21,7 +21,12 @@ use windows_sys::{
 unsafe extern "system" fn enum_desktop_host(top: HWND, lparam: isize) -> i32 {
     // 找到带 SHELLDLL_DefView（桌面图标层）的顶层窗口：通常是 Progman，
     // Windows 11 上有时是某个 WorkerW。
-    let shell = FindWindowExW(top, std::ptr::null_mut(), w!("SHELLDLL_DefView"), std::ptr::null());
+    let shell = FindWindowExW(
+        top,
+        std::ptr::null_mut(),
+        w!("SHELLDLL_DefView"),
+        std::ptr::null(),
+    );
     if !shell.is_null() {
         *(lparam as *mut HWND) = top;
         return 0;
@@ -71,7 +76,8 @@ pub fn attach_hwnd(hwnd: HWND) -> bool {
         }
         // 去掉置顶/任务栏/穿透样式，加上工具窗口样式：不出现在任务栏与 Alt+Tab。
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let cleaned = (ex & !(WS_EX_TOPMOST as isize | WS_EX_APPWINDOW as isize | WS_EX_TRANSPARENT as isize))
+        let cleaned = (ex
+            & !(WS_EX_TOPMOST as isize | WS_EX_APPWINDOW as isize | WS_EX_TRANSPARENT as isize))
             | WS_EX_TOOLWINDOW as isize;
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, cleaned);
         // 关键：owner 设为桌面宿主（不是 SetParent 子窗口），输入仍然正常。

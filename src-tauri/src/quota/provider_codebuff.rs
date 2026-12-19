@@ -4,9 +4,12 @@ use crate::quota::http::{expect_json, get_json, post_json_raw};
 use crate::quota::i18n::text;
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status,
+    WindowStatus,
 };
-use crate::quota::util::{as_f64, first_string, now, parse_flex_time, percent_from_used, time_text};
+use crate::quota::util::{
+    as_f64, first_string, now, parse_flex_time, percent_from_used, time_text,
+};
 use serde_json::{json, Value};
 
 static CODEBUFF: CodebuffProvider = CodebuffProvider;
@@ -16,7 +19,11 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "Codebuff",
     description: "provider.codebuff.description",
     credential: CredentialKind::ApiKey,
-    fields: &[FieldSpec::secret("API_KEY", "API Token", "provider.codebuff.keyHint")],
+    fields: &[FieldSpec::secret(
+        "API_KEY",
+        "API Token",
+        "provider.codebuff.keyHint",
+    )],
     key_optional: false,
     docs_url: "https://www.codebuff.com",
 };
@@ -30,9 +37,14 @@ impl Provider for CodebuffProvider {
     fn query(&self, ctx: &QueryContext<'_>) -> Result<Snapshot, ProviderError> {
         ctx.require(&INFO)?;
         let key = ctx.field("API_KEY");
-        let base = ctx.endpoints.base("https://www.codebuff.com").trim_end_matches('/').to_string();
+        let base = ctx
+            .endpoints
+            .base("https://www.codebuff.com")
+            .trim_end_matches('/')
+            .to_string();
         let headers = [("Authorization", format!("Bearer {key}"))];
-        let header_refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let header_refs: Vec<(&str, &str)> =
+            headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let usage_resp = post_json_raw(
             &format!("{base}/api/v1/usage"),
             &header_refs,
@@ -46,7 +58,12 @@ impl Provider for CodebuffProvider {
             ));
         }
         let usage = expect_json(usage_resp, &[key])?;
-        let subscription = get_json(&format!("{base}/api/user/subscription"), &header_refs, &[key]).ok();
+        let subscription = get_json(
+            &format!("{base}/api/user/subscription"),
+            &header_refs,
+            &[key],
+        )
+        .ok();
         parse_codebuff(&usage, subscription.as_ref())
     }
 }
@@ -64,7 +81,10 @@ fn first_flex(object: &Value, keys: &[&str]) -> Option<f64> {
     None
 }
 
-pub fn parse_codebuff(usage: &Value, subscription: Option<&Value>) -> Result<Snapshot, ProviderError> {
+pub fn parse_codebuff(
+    usage: &Value,
+    subscription: Option<&Value>,
+) -> Result<Snapshot, ProviderError> {
     let mut used = first_flex(usage, &["usage", "used"]);
     let mut quota = first_flex(usage, &["quota", "limit"]);
     let remaining = first_flex(usage, &["remainingBalance", "remaining"]);
@@ -112,7 +132,12 @@ pub fn parse_codebuff(usage: &Value, subscription: Option<&Value>) -> Result<Sna
     }
     if let Some(sub) = subscription {
         let sub_obj = sub.get("subscription").cloned().unwrap_or(Value::Null);
-        let s = |obj: &Value, key: &str| obj.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+        let s = |obj: &Value, key: &str| {
+            obj.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
         let plan = first_string(&[
             &s(&sub_obj, "displayName"),
             &s(&sub_obj, "tier"),
@@ -178,22 +203,38 @@ mod tests {
         assert_eq!(derived.windows[0].used_percent, 20.0);
         let derived2 = parse_codebuff(&json!({"quota": 50, "remaining": 45}), None).unwrap();
         assert_eq!(derived2.windows[0].used_percent, 10.0);
-        assert_eq!(parse_codebuff(&json!({"quota": 0, "used": 0}), None).unwrap_err().code, ErrorCode::InvalidResponse);
+        assert_eq!(
+            parse_codebuff(&json!({"quota": 0, "used": 0}), None)
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidResponse
+        );
     }
 
     #[test]
     fn posts_fingerprint_and_ignores_subscription_failure() {
         let server = MockServer::start(vec![
-            ("/api/v1/usage", MockResponse::json(r#"{"used":5,"limit":10,"remaining":5}"#)),
-            ("/api/user/subscription", MockResponse::with_status(404, "{}")),
+            (
+                "/api/v1/usage",
+                MockResponse::json(r#"{"used":5,"limit":10,"remaining":5}"#),
+            ),
+            (
+                "/api/user/subscription",
+                MockResponse::with_status(404, "{}"),
+            ),
         ]);
         let account = Account::default();
         let mut fields = Fields::new();
         fields.insert("API_KEY".into(), "cb-key".into());
-        let endpoints = Endpoints { base_url: Some(server.base_url()) };
+        let endpoints = Endpoints {
+            base_url: Some(server.base_url()),
+        };
         let ctx = QueryContext::simple(&account, &fields, &endpoints);
         let snap = CODEBUFF.query(&ctx).unwrap();
         assert_eq!(snap.windows[0].used_percent, 50.0);
-        assert_eq!(server.requests()[0].header("Authorization"), Some("Bearer cb-key"));
+        assert_eq!(
+            server.requests()[0].header("Authorization"),
+            Some("Bearer cb-key")
+        );
     }
 }

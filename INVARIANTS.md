@@ -1,20 +1,14 @@
-# TokenMeter 桌面端可验证的行为约束
+# Quota 桌面端可验证的行为约束
 
 ## 适用范围
 
 本文给出局部推导、反例和可重复运行的检查。推导以已排序的日志、合法窗口尺寸、整数运算未溢出为前提。界面、操作系统及外部服务的行为仍需分别验证。历史提交按已迁移的行为归类，未对每条旧版修复建立一一对应的性质测试。
 
-## 主面板与悬浮位置
+## 桌面面板位置
 
-令 F 为独立悬浮窗的物理坐标，M 为主面板的物理坐标。固定显示器、工作区、缩放和悬浮样式，排除直接拖动悬浮窗、自动收边及配置变化。
-
-- 展开执行 `(F, M) → (F, place_panel(F))`。
-- 主面板拖动或自适应高度执行 `(F, M) → (F, M')`。
-- 收起只改变可见性，悬浮窗继续使用 F。细环重新布局时，已吸附位置的水平边距为 0，自由位置的左右边距均大于吸附阈值，纵坐标已在可用区间内。宽高不变时再次吸附和限位都得到原坐标。
-
-每一步的第一分量均为 F。由操作次数归纳，任意多次展开、拖动、收起后 F 不变。位置变化只由悬浮窗自己的拖动或布局规则决定。超出工作区时允许重新限位。
-
-**实测反例**　旧的双向对齐在悬浮窗为 44 × 308、位置为 (40, 140) 时，主面板移动 (200, 75) 后将悬浮窗移到了 (240, 215)。同一测试在去掉反向对齐后通过，另测了 88 × 88 悬浮球。原生测试以设置真实窗口坐标模拟拖动终点，鼠标拖动手势由 Playwright 单独覆盖。
+- 面板以桌面宿主为所有者、位于普通窗口之下，仅查看桌面时可见；不置顶、不占用任务栏。
+- 图钉锁定后，标题栏与状态栏拖动不再改变窗口位置；解锁后拖动可移动面板并记住新位置。
+- 面板位置通过 Win32 屏幕物理坐标设置，不依赖 WebView 或合成事件验证；真实鼠标输入必须可拖动并持久化。
 
 ## 日期索引与分页
 
@@ -41,12 +35,9 @@
 | 时间序列 100、200、800、300、900 在回拨后错误带回 800 | `clock_rollback_cannot_resurrect_future_samples` |
 | 非数百分比绕过大小比较、离散样本跨段拼接 | `forecast_uses_only_the_continuous_suffix` |
 | 其他产品先使用同一请求 ID，WorkBuddy 2.5 积分漏计 | `workbuddy_replay_is_independent_of_other_products` |
-| 5620b1b　隐藏 Codex 后点击余额细环误开面板 | `e2e/desktop.spec.ts` 的 OpenAI 余额环测试 |
-| 4eaeca9、b9d0eca、b05e015　筛选缓存、分页及项目过滤 | `date_index_matches_full_scan`、`scan_changes_invalidate_options`、统计页筛选恢复测试 |
 | 8f88f65、03aac3d　异常日志污染下一次用量差分 | `codex_rejects_invalid_records_without_losing_the_next_delta` |
 | 00e6288、404c0d3　模型速度和分时汇总 | `e2e/properties.spec.ts` 的 1 至 60 分钟粒度测试 |
-| 950e3f6　重复额度下悬浮球持续运动 | `e2e/desktop.spec.ts` 的可见、隐藏、恢复测试 |
-| 更新通道、桌宠和主程序隔离，缓存超时 | `channels_do_not_mix_main_and_pet`、`automatic_update_cache_expires_and_rejects_clock_rollback` |
+| 主程序更新通道隔离与缓存超时 | `selects_only_main_release_tags`、`automatic_update_cache_expires_and_rejects_clock_rollback` |
 
 ## 性能复测
 
@@ -62,7 +53,6 @@
 ```powershell
 $env:TOKENMETER_E2E_DISABLE_CREDENTIALS='1'
 cargo test --manifest-path src-tauri/Cargo.toml --locked
-cargo test --manifest-path src-tauri/Cargo.toml --locked dragging_main_preserves_floating_position -- --ignored --test-threads=1
 cargo test --release --manifest-path src-tauri/Cargo.toml --locked performance -- --ignored --nocapture --test-threads=1
 npm.cmd test
 ```

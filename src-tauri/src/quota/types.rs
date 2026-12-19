@@ -370,7 +370,11 @@ mod tests {
         ];
         for (limited, pct, snap, win) in cases {
             assert_eq!(Status::normalize(pct), snap, "snapshot status for {pct}");
-            assert_eq!(WindowStatus::normalize(limited, pct), win, "window status for {limited}/{pct}");
+            assert_eq!(
+                WindowStatus::normalize(limited, pct),
+                win,
+                "window status for {limited}/{pct}"
+            );
         }
     }
 
@@ -387,7 +391,10 @@ mod tests {
             (ErrorCode::HttpError, "HTTP_ERROR"),
             (ErrorCode::InvalidResponse, "INVALID_RESPONSE"),
             (ErrorCode::ApiError, "API_ERROR"),
-            (ErrorCode::HumanVerificationRequired, "HUMAN_VERIFICATION_REQUIRED"),
+            (
+                ErrorCode::HumanVerificationRequired,
+                "HUMAN_VERIFICATION_REQUIRED",
+            ),
             (ErrorCode::BrowserUnavailable, "BROWSER_UNAVAILABLE"),
         ];
         for (code, text) in cases {
@@ -403,7 +410,10 @@ mod tests {
 
     #[test]
     fn account_roundtrip_defaults_missing_fields() {
-        let a: Account = serde_json::from_str(r#"{"id":"abc","provider":"openrouter","fields":{"HOME":"C:\\x"}}"#).unwrap();
+        let a: Account = serde_json::from_str(
+            r#"{"id":"abc","provider":"openrouter","fields":{"HOME":"C:\\x"}}"#,
+        )
+        .unwrap();
         assert_eq!(a.id, "abc");
         assert_eq!(a.provider, "openrouter");
         assert_eq!(a.fields.get("HOME").map(String::as_str), Some("C:\\x"));

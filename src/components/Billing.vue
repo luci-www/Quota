@@ -339,7 +339,7 @@ const expiry = computed(() =>
 const art = computed(() =>
   [title, subscription ? data.value?.plan : ''].filter(Boolean).join(' · ').toUpperCase(),
 )
-// 社区重置公告只在细环和通知里展示，不能代替个人额度预估。
+// 社区重置公告只在通知和平台详情里展示，不能代替个人额度预估。
 const forecastText = computed(() => {
   const reading = current.value
   if (!prefs.value.forecast || stale.value || !reading) return ''

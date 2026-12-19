@@ -1,14 +1,15 @@
 //! IBM Bob 额度（移植自 QuotaPanel `provider_ibmbob.go`）。
 
 use crate::quota::http::get_raw;
-use crate::quota::i18n::{text, text_args};
+use crate::quota::i18n::text;
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::redact::redact_detail;
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status,
+    WindowStatus,
 };
 use crate::quota::util::{
-    as_f64, as_text, field, format_amount, parse_flex_time, percent_from_used, truncate, time_text,
+    as_f64, field, format_amount, parse_flex_time, percent_from_used, time_text, truncate,
 };
 use serde_json::Value;
 
@@ -19,7 +20,11 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "IBM Bob",
     description: "provider.ibmbob.description",
     credential: CredentialKind::ApiKey,
-    fields: &[FieldSpec::secret("API_KEY", "API Key", "provider.ibmbob.keyHint")],
+    fields: &[FieldSpec::secret(
+        "API_KEY",
+        "API Key",
+        "provider.ibmbob.keyHint",
+    )],
     key_optional: false,
     docs_url: "https://bob.ibm.com",
 };
@@ -32,10 +37,21 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
     if bytes.len() % 4 != 0 {
         return None;
     }
-    let value_of = |b: u8| alphabet.iter().position(|c| *c == b).map(|p| p as u8).or_else(|| (b == b'=').then_some(0));
+    let value_of = |b: u8| {
+        alphabet
+            .iter()
+            .position(|c| *c == b)
+            .map(|p| p as u8)
+            .or_else(|| (b == b'=').then_some(0))
+    };
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
     for chunk in bytes.chunks(4) {
-        let vals = [value_of(chunk[0])?, value_of(chunk[1])?, value_of(chunk[2])?, value_of(chunk[3])?];
+        let vals = [
+            value_of(chunk[0])?,
+            value_of(chunk[1])?,
+            value_of(chunk[2])?,
+            value_of(chunk[3])?,
+        ];
         out.push((vals[0] << 2) | (vals[1] >> 4));
         if chunk[2] != b'=' {
             out.push((vals[1] << 4) | (vals[2] >> 2));
@@ -60,7 +76,9 @@ pub fn is_jwt(token: &str) -> bool {
         payload.push_str(&"=".repeat(4 - remainder));
     }
     match decode_base64(&payload) {
-        Some(bytes) => serde_json::from_slice::<Value>(&bytes).map(|v| v.is_object()).unwrap_or(false),
+        Some(bytes) => serde_json::from_slice::<Value>(&bytes)
+            .map(|v| v.is_object())
+            .unwrap_or(false),
         None => false,
     }
 }
@@ -85,12 +103,21 @@ pub fn regional_base(region_domain: &str) -> Result<String, ProviderError> {
     } else {
         format!("api.{lower}")
     };
-    if host.chars().any(|c| !(c.is_ascii_alphanumeric() || c == '.' || c == '-')) {
-        return Err(ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.ibmbob.untrusted-region")));
+    if host
+        .chars()
+        .any(|c| !(c.is_ascii_alphanumeric() || c == '.' || c == '-'))
+    {
+        return Err(ProviderError::with_detail(
+            ErrorCode::InvalidResponse,
+            text("error.ibmbob.untrusted-region"),
+        ));
     }
     let normalized = host.trim_end_matches('.');
     if normalized != "bob.ibm.com" && !normalized.ends_with(".bob.ibm.com") {
-        return Err(ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.ibmbob.untrusted-region")));
+        return Err(ProviderError::with_detail(
+            ErrorCode::InvalidResponse,
+            text("error.ibmbob.untrusted-region"),
+        ));
     }
     Ok(format!("https://{host}"))
 }
@@ -111,7 +138,10 @@ fn earlier(candidate: &str, current: &str) -> bool {
 }
 
 fn auth_error(error: ProviderError) -> ProviderError {
-    if matches!(error.code, ErrorCode::AuthExpired | ErrorCode::PermissionDenied) {
+    if matches!(
+        error.code,
+        ErrorCode::AuthExpired | ErrorCode::PermissionDenied
+    ) {
         return ProviderError::with_detail(error.code, text("error.ibmbob.key-invalid"));
     }
     error
@@ -131,14 +161,24 @@ fn bob_get(url: &str, headers: &[(&str, &str)], key: &str) -> Result<Value, Prov
 }
 
 fn amount_with_suffix(value: f64) -> String {
-    format!("{}{}", format_amount(value), text("quota.field.bobcoins-used"))
+    format!(
+        "{}{}",
+        format_amount(value),
+        text("quota.field.bobcoins-used")
+    )
 }
 
 /// 从 profile 响应与团队额度响应组装快照（与网络分离，便于单测）。
-pub fn build_snapshot(profile: &Value, team_fetcher: &mut dyn FnMut(&str, &str, &str, &Value) -> Result<Value, ProviderError>) -> Result<Snapshot, ProviderError> {
+pub fn build_snapshot(
+    profile: &Value,
+    team_fetcher: &mut dyn FnMut(&str, &str, &str, &Value) -> Result<Value, ProviderError>,
+) -> Result<Snapshot, ProviderError> {
     let instances = list(field(profile, &["instances"]));
     if instances.is_empty() {
-        return Err(ProviderError::with_detail(ErrorCode::ApiError, text("error.ibmbob.no-subscription")));
+        return Err(ProviderError::with_detail(
+            ErrorCode::ApiError,
+            text("error.ibmbob.no-subscription"),
+        ));
     }
     let mut total_used = 0.0;
     let mut limit_sum = 0.0;
@@ -207,16 +247,27 @@ pub fn build_snapshot(profile: &Value, team_fetcher: &mut dyn FnMut(&str, &str, 
                 Some(l) => format!("{} / {} Bobcoins", format_amount(used), format_amount(l)),
                 None => amount_with_suffix(used),
             };
-            stats.push(Stat { label, value, muted: false });
+            stats.push(Stat {
+                label,
+                value,
+                muted: false,
+            });
         }
     }
     if team_count == 0 {
-        return Err(ProviderError::with_detail(ErrorCode::ApiError, text("error.ibmbob.no-subscription")));
+        return Err(ProviderError::with_detail(
+            ErrorCode::ApiError,
+            text("error.ibmbob.no-subscription"),
+        ));
     }
     let (percent, detail) = match (all_limits, limit_sum) {
         (true, s) if s > 0.0 => (
             percent_from_used(total_used, s),
-            format!("{} / {} Bobcoins", format_amount(total_used), format_amount(s)),
+            format!(
+                "{} / {} Bobcoins",
+                format_amount(total_used),
+                format_amount(s)
+            ),
         ),
         _ => (0.0, amount_with_suffix(total_used)),
     };
@@ -259,7 +310,11 @@ impl Provider for IbmBobProvider {
     fn query(&self, ctx: &QueryContext<'_>) -> Result<Snapshot, ProviderError> {
         ctx.require(&INFO)?;
         let key = ctx.field("API_KEY");
-        let profile_base = ctx.endpoints.base("https://api.us-east.bob.ibm.com").trim_end_matches('/').to_string();
+        let profile_base = ctx
+            .endpoints
+            .base("https://api.us-east.bob.ibm.com")
+            .trim_end_matches('/')
+            .to_string();
         let auth = authorization(key);
         let headers = [
             ("Accept", "application/json"),
@@ -267,26 +322,35 @@ impl Provider for IbmBobProvider {
             ("Authorization", auth.as_str()),
             ("User-Agent", "QuotaPanel"),
         ];
-        let profile = bob_get(&format!("{profile_base}/admin/v1/profile"), &headers, key).map_err(|e| {
-            if e.code == ErrorCode::InvalidResponse {
-                e
-            } else if matches!(e.code, ErrorCode::AuthExpired | ErrorCode::PermissionDenied) {
-                auth_error(e)
-            } else {
-                ProviderError::with_detail(
-                    e.code,
-                    format!("{} {}", text("error.ibmbob.ibm-bob-query-failed"), truncate(&redact_detail(&e.detail, &[key]), 300)),
-                )
-            }
-        })?;
-        let mut fetcher = |regional: &str, instance_id: &str, team_id: &str, _team: &Value| -> Result<Value, ProviderError> {
+        let profile =
+            bob_get(&format!("{profile_base}/admin/v1/profile"), &headers, key).map_err(|e| {
+                if e.code == ErrorCode::InvalidResponse {
+                    e
+                } else if matches!(e.code, ErrorCode::AuthExpired | ErrorCode::PermissionDenied) {
+                    auth_error(e)
+                } else {
+                    ProviderError::with_detail(
+                        e.code,
+                        format!(
+                            "{} {}",
+                            text("error.ibmbob.ibm-bob-query-failed"),
+                            truncate(&redact_detail(&e.detail, &[key]), 300)
+                        ),
+                    )
+                }
+            })?;
+        let mut fetcher = |regional: &str,
+                           instance_id: &str,
+                           team_id: &str,
+                           _team: &Value|
+         -> Result<Value, ProviderError> {
             let user_id = profile
                 .get("instances")
                 .and_then(Value::as_array)
                 .and_then(|items| {
-                    items.iter().find(|i| {
-                        time_text(field(i, &["instance_id"])) == instance_id
-                    })
+                    items
+                        .iter()
+                        .find(|i| time_text(field(i, &["instance_id"])) == instance_id)
                 })
                 .map(|i| time_text(field(i, &["user_id"])))
                 .unwrap_or_default();
@@ -304,11 +368,18 @@ impl Provider for IbmBobProvider {
                 if matches!(e.code, ErrorCode::AuthExpired | ErrorCode::PermissionDenied) {
                     auth_error(e)
                 } else if e.code == ErrorCode::InvalidResponse {
-                    ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.ibmbob.failed-to-parse-ibm-bob-team"))
+                    ProviderError::with_detail(
+                        ErrorCode::InvalidResponse,
+                        text("error.ibmbob.failed-to-parse-ibm-bob-team"),
+                    )
                 } else {
                     ProviderError::with_detail(
                         e.code,
-                        format!("{} {}", text("error.ibmbob.ibm-bob-team-quota-query-failed"), truncate(&redact_detail(&e.detail, &[key]), 300)),
+                        format!(
+                            "{} {}",
+                            text("error.ibmbob.ibm-bob-team-quota-query-failed"),
+                            truncate(&redact_detail(&e.detail, &[key]), 300)
+                        ),
                     )
                 }
             })
@@ -341,9 +412,18 @@ mod tests {
 
     #[test]
     fn regional_base_is_strict() {
-        assert_eq!(regional_base("").unwrap(), "https://api.us-east.bob.ibm.com");
-        assert_eq!(regional_base("us-east.bob.ibm.com").unwrap(), "https://api.us-east.bob.ibm.com");
-        assert_eq!(regional_base("api.eu.bob.ibm.com").unwrap(), "https://api.eu.bob.ibm.com");
+        assert_eq!(
+            regional_base("").unwrap(),
+            "https://api.us-east.bob.ibm.com"
+        );
+        assert_eq!(
+            regional_base("us-east.bob.ibm.com").unwrap(),
+            "https://api.us-east.bob.ibm.com"
+        );
+        assert_eq!(
+            regional_base("api.eu.bob.ibm.com").unwrap(),
+            "https://api.eu.bob.ibm.com"
+        );
         assert!(regional_base("evil.com").is_err());
         assert!(regional_base("bob.ibm.com.evil.com").is_err());
         assert!(regional_base("bob.ibm.com/path").is_err());
@@ -361,7 +441,11 @@ mod tests {
                 {"id": "t2", "name": "Beta", "usage": 5}
             ]
         }]});
-        let mut fetcher = |regional: &str, instance_id: &str, team_id: &str, _: &Value| -> Result<Value, ProviderError> {
+        let mut fetcher = |regional: &str,
+                           instance_id: &str,
+                           team_id: &str,
+                           _: &Value|
+         -> Result<Value, ProviderError> {
             assert_eq!(regional, "https://api.us-east.bob.ibm.com");
             assert_eq!(instance_id, "inst1");
             Ok(match team_id {
@@ -387,10 +471,11 @@ mod tests {
     #[test]
     fn missing_limit_uses_used_suffix_and_no_subscription_errors() {
         let profile = json!({"instances": [{"user_id": "u1", "instance_id": "i", "teams": [{"id": "t", "name": "T", "usage": "7.5"}]}]});
-        let mut fetcher = |_: &str, _: &str, _: &str, team: &Value| -> Result<Value, ProviderError> {
-            let _ = team;
-            Ok(json!({}))
-        };
+        let mut fetcher =
+            |_: &str, _: &str, _: &str, team: &Value| -> Result<Value, ProviderError> {
+                let _ = team;
+                Ok(json!({}))
+            };
         let snap = build_snapshot(&profile, &mut fetcher).unwrap();
         assert_eq!(snap.windows[0].used_percent, 0.0);
         assert_eq!(snap.windows[0].detail, "7.50 Bobcoins 已用");

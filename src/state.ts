@@ -133,11 +133,10 @@ export const surfaceLevel = computed(() => {
 })
 
 let surfaceRevision = 0
-export async function applySurface(outline: number[][] = []) {
+export async function applySurface() {
   const revision = ++surfaceRevision
   const result = await invoke<'glass' | 'solid' | 'basic'>('apply_surface', {
     glass: prefs.value.glass,
-    outline,
   }).catch(() => 'basic' as const)
   // 快速换样式或主题时较早的回调可能晚到，不能覆盖正在显示的材质。
   if (revision === surfaceRevision) material.value = result || 'basic'
@@ -393,22 +392,14 @@ export const platformEntries = computed(() => {
 export const shortcuts = computed(() =>
   platformEntries.value.filter((a) => a.pinned && (!a.revision || accounts.value.includes(a))),
 )
-export const railItems = computed(() => {
-  const visible = shortcuts.value.filter((a) => !a.profile)
-  // 额外账户随所属平台开关显示，长按排序只修改细环，不重排顶部。
-  const profiles = accounts.value.filter(
-    (a) => a.profile && a.background && visible.some((p) => p.provider === a.provider),
-  )
-  return sorted([...visible, ...profiles], prefs.value.ring_order)
-})
-export function reorderEntries(items: Account[], from: Account, to: Account, ring = false) {
-  const key = ring ? 'ring_order' : 'provider_order'
+export function reorderEntries(items: Account[], from: Account, to: Account) {
+  const key = 'provider_order'
   const ids = items.map(entryKey)
   const start = ids.indexOf(entryKey(from)),
     end = ids.indexOf(entryKey(to))
   if (start < 0 || end < 0 || start === end) return
-  // 只交换当前筛选结果占用的位置，隐藏项和另一分组保留自己的顺序。
-  const all = (ring ? railItems.value : platformEntries.value).map(entryKey)
+  // 只交换当前筛选结果占用的位置，隐藏项保留自己的顺序。
+  const all = platformEntries.value.map(entryKey)
   const order = [...new Set([...(prefs.value[key] || []), ...all])]
   if (
     all.filter((id) => ids.includes(id)).some((id, i) => id !== ids[i]) ||

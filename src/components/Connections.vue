@@ -783,7 +783,7 @@ defineExpose({ open, edit, visible, cancel, close })
         {{ t(provider === 'openai' ? '验证并保存' : '保存并连接') }}
       </button>
       <label class="push"
-        >{{ t('在顶部和细环显示')
+        >{{ t('在顶部显示')
         }}<input
           type="checkbox"
           class="switch"
@@ -819,7 +819,7 @@ defineExpose({ open, edit, visible, cancel, close })
         <template v-for="(group, i) in [existing, available]" :key="i">
           <div v-if="group.length" class="group heading">
             <b>{{ t(i ? '可添加' : '已配置') }} · {{ group.length }}</b>
-            <b :title="t('在顶部和细环显示')">{{ t('显示') }}</b>
+            <b :title="t('在顶部显示')">{{ t('显示') }}</b>
           </div>
           <div
             v-for="a in group"

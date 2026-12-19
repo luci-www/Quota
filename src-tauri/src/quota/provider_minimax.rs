@@ -4,7 +4,8 @@ use crate::quota::http::get_json;
 use crate::quota::i18n::text;
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status,
+    WindowStatus,
 };
 use crate::quota::util::{clamp_percent, now};
 use serde_json::Value;
@@ -16,7 +17,11 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "MiniMax Token Plan",
     description: "provider.minimax.description",
     credential: CredentialKind::ApiKey,
-    fields: &[FieldSpec::secret("API_KEY", "API Key", "provider.minimax.keyHint")],
+    fields: &[FieldSpec::secret(
+        "API_KEY",
+        "API Key",
+        "provider.minimax.keyHint",
+    )],
     key_optional: false,
     docs_url: "https://github.com/deviffyy/OpenQuota",
 };
@@ -38,9 +43,15 @@ pub fn weekly_allowance(boost: f64) -> f64 {
 
 fn parse_at(value: &Value) -> Result<Snapshot, (ProviderError, Option<i64>)> {
     let base_resp = value.get("base_resp").cloned().unwrap_or(Value::Null);
-    let status_code = base_resp.get("status_code").and_then(Value::as_i64).unwrap_or(0);
+    let status_code = base_resp
+        .get("status_code")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     if status_code != 0 {
-        let msg = base_resp.get("status_msg").and_then(Value::as_str).unwrap_or_default();
+        let msg = base_resp
+            .get("status_msg")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         return Err((
             ProviderError::with_detail(ErrorCode::ApiError, format!("MiniMax: {msg}")),
             Some(status_code),
@@ -53,7 +64,11 @@ fn parse_at(value: &Value) -> Result<Snapshot, (ProviderError, Option<i64>)> {
         updated_at: now(),
         ..Default::default()
     };
-    let models = value.get("model_remains").and_then(Value::as_array).cloned().unwrap_or_default();
+    let models = value
+        .get("model_remains")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     for model in models {
         if model.get("model_name").and_then(Value::as_str) != Some("general") {
             continue;
@@ -138,7 +153,11 @@ impl Provider for MinimaxProvider {
         ctx.require(&INFO)?;
         let key = ctx.field("API_KEY");
         let auth = format!("Bearer {key}");
-        let override_base = ctx.endpoints.base_url.as_deref().map(|s| s.trim_end_matches('/').to_string());
+        let override_base = ctx
+            .endpoints
+            .base_url
+            .as_deref()
+            .map(|s| s.trim_end_matches('/').to_string());
         let endpoints: Vec<String> = match override_base {
             Some(base) => vec![format!("{base}/v1/token_plan/remains")],
             None => vec![
@@ -211,7 +230,10 @@ mod tests {
 
         let bad = parse_minimax(&json!({"base_resp": {"status_code": 0}, "model_remains": [{"model_name": "general", "current_interval_remaining_percent": 120}]})).unwrap_err();
         assert_eq!(bad.code, ErrorCode::InvalidResponse);
-        let api = parse_minimax(&json!({"base_resp": {"status_code": 2049, "status_msg": "invalid api key"}})).unwrap_err();
+        let api = parse_minimax(
+            &json!({"base_resp": {"status_code": 2049, "status_msg": "invalid api key"}}),
+        )
+        .unwrap_err();
         assert_eq!(api.code, ErrorCode::ApiError);
     }
 
@@ -219,12 +241,16 @@ mod tests {
     fn auth_rejection_on_endpoint_returns_api_error() {
         let server = MockServer::start(vec![(
             "/v1/token_plan/remains",
-            MockResponse::json(r#"{"base_resp":{"status_code":2049,"status_msg":"invalid api key"}}"#),
+            MockResponse::json(
+                r#"{"base_resp":{"status_code":2049,"status_msg":"invalid api key"}}"#,
+            ),
         )]);
         let account = Account::default();
         let mut fields = Fields::new();
         fields.insert("API_KEY".into(), "mm-key".into());
-        let endpoints = Endpoints { base_url: Some(server.base_url()) };
+        let endpoints = Endpoints {
+            base_url: Some(server.base_url()),
+        };
         let ctx = QueryContext::simple(&account, &fields, &endpoints);
         assert_eq!(MINIMAX.query(&ctx).unwrap_err().code, ErrorCode::ApiError);
     }

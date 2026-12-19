@@ -32,13 +32,21 @@ impl RawResponse {
     }
     /// 非 2xx 时按状态码映射错误码（`detail` 为脱敏后的 `HTTP {status}: {短文本}`）。
     pub fn error(&self, secrets: &[&str]) -> ProviderError {
-        let detail = format!("HTTP {}: {}", self.status, redact_detail(&self.body, secrets));
+        let detail = format!(
+            "HTTP {}: {}",
+            self.status,
+            redact_detail(&self.body, secrets)
+        );
         ProviderError::with_detail(ErrorCode::from_status(self.status), detail)
     }
 }
 
 /// GET 并解析 JSON；默认超时。`secrets` 用于把上游错误文本里的凭据脱敏。
-pub fn get_json(url: &str, headers: &[(&str, &str)], secrets: &[&str]) -> Result<Value, ProviderError> {
+pub fn get_json(
+    url: &str,
+    headers: &[(&str, &str)],
+    secrets: &[&str],
+) -> Result<Value, ProviderError> {
     get_json_with_timeout(url, headers, secrets, DEFAULT_TIMEOUT)
 }
 
@@ -58,7 +66,11 @@ pub fn get_json_with_timeout(
 }
 
 /// GET 原始响应（不要求 JSON、不因非 2xx 报错；网络错误仍映射错误码）。
-pub fn get_raw(url: &str, headers: &[(&str, &str)], timeout: Duration) -> Result<RawResponse, ProviderError> {
+pub fn get_raw(
+    url: &str,
+    headers: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<RawResponse, ProviderError> {
     let client = client(timeout)?;
     let mut builder = client.get(url);
     for (name, value) in headers {
@@ -129,7 +141,9 @@ pub fn send_raw(builder: RequestBuilder) -> Result<RawResponse, ProviderError> {
                 std::thread::sleep(RETRY_DELAY);
                 match cloned.send() {
                     Ok(response) => response,
-                    Err(e) if e.is_timeout() => return Err(ProviderError::new(ErrorCode::NetworkTimeout)),
+                    Err(e) if e.is_timeout() => {
+                        return Err(ProviderError::new(ErrorCode::NetworkTimeout))
+                    }
                     Err(_) => return Err(ProviderError::new(ErrorCode::NetworkError)),
                 }
             }
@@ -170,18 +184,37 @@ mod tests {
         for (status, expected) in cases {
             let server = MockServer::start(vec![(
                 "/x",
-                MockResponse::with_status(status, r#"{"error":"bad key sk-or-secret-123456"}"#),
+                MockResponse::with_status(
+                    status,
+                    r#"{"error":"bad key sk-test-placeholder-000000000000"}"#,
+                ),
             )]);
-            let err = get_json(&format!("{}/x", server.base_url()), &[], &["sk-or-secret-123456"]).unwrap_err();
+            let err = get_json(
+                &format!("{}/x", server.base_url()),
+                &[],
+                &["sk-test-placeholder-000000000000"],
+            )
+            .unwrap_err();
             assert_eq!(err.code, expected, "status {status}");
-            assert!(err.detail.starts_with(&format!("HTTP {status}:")), "detail = {}", err.detail);
-            assert!(!err.detail.contains("sk-or-secret-123456"), "secret leaked: {}", err.detail);
+            assert!(
+                err.detail.starts_with(&format!("HTTP {status}:")),
+                "detail = {}",
+                err.detail
+            );
+            assert!(
+                !err.detail.contains("sk-test-placeholder-000000000000"),
+                "secret leaked: {}",
+                err.detail
+            );
         }
     }
 
     #[test]
     fn invalid_json_and_oversize_body_are_invalid_response() {
-        let server = MockServer::start(vec![("/html", MockResponse::with_status(200, "<html>oops</html>"))]);
+        let server = MockServer::start(vec![(
+            "/html",
+            MockResponse::with_status(200, "<html>oops</html>"),
+        )]);
         let err = get_json(&format!("{}/html", server.base_url()), &[], &[]).unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidResponse);
     }
@@ -193,16 +226,34 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         drop(listener);
         let started = std::time::Instant::now();
-        let err = get_json_with_timeout(&format!("http://{addr}/x"), &[], &[], Duration::from_millis(800)).unwrap_err();
-        assert!(matches!(err.code, ErrorCode::NetworkError | ErrorCode::NetworkTimeout), "got {err}");
-        assert!(started.elapsed() >= Duration::from_millis(450), "expected a single retry delay");
+        let err = get_json_with_timeout(
+            &format!("http://{addr}/x"),
+            &[],
+            &[],
+            Duration::from_millis(800),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err.code,
+                ErrorCode::NetworkError | ErrorCode::NetworkTimeout
+            ),
+            "got {err}"
+        );
+        assert!(
+            started.elapsed() >= Duration::from_millis(450),
+            "expected a single retry delay"
+        );
     }
 
     #[test]
     fn post_json_raw_and_post_form_raw_send_expected_requests() {
         let server = MockServer::start(vec![
             ("/json", MockResponse::json(r#"{"ok":true}"#)),
-            ("/form", MockResponse::with_status(401, r#"{"msg":"expired"}"#)),
+            (
+                "/form",
+                MockResponse::with_status(401, r#"{"msg":"expired"}"#),
+            ),
         ]);
         let resp = post_json_raw(
             &format!("{}/json", server.base_url()),

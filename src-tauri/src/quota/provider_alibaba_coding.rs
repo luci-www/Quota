@@ -1,13 +1,14 @@
 //! 阿里云 Coding Plan 额度（移植自 QuotaPanel `provider_alibaba_coding.go`）：国际站优先，可重试时回退国内站。
 
 use crate::quota::http::{expect_json, post_json_raw};
-use crate::quota::i18n::{text, text_args, tr_args};
+use crate::quota::i18n::{text, tr_args};
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status,
+    WindowStatus,
 };
-use crate::quota::util::{as_text, field, normalize_key, now, parse_flex_time, percent_from_used, truncate};
-use serde_json::{json, Map, Value};
+use crate::quota::util::{as_text, field, now, parse_flex_time, percent_from_used, truncate};
+use serde_json::{json, Value};
 
 static ALIBABA: AlibabaCodingProvider = AlibabaCodingProvider;
 
@@ -16,7 +17,11 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "provider.alibaba-coding.name",
     description: "provider.alibaba-coding.description",
     credential: CredentialKind::ApiKey,
-    fields: &[FieldSpec::secret("API_KEY", "API Key", "provider.alibaba-coding.keyHint")],
+    fields: &[FieldSpec::secret(
+        "API_KEY",
+        "API Key",
+        "provider.alibaba-coding.keyHint",
+    )],
     key_optional: false,
     docs_url: "https://bailian.console.aliyun.com",
 };
@@ -34,8 +39,16 @@ pub struct Region {
 }
 
 pub fn regions(intl_base: &str, cn_base: &str) -> (Region, Region) {
-    let intl_base = if intl_base.trim().is_empty() { "https://modelstudio.console.alibabacloud.com" } else { intl_base.trim().trim_end_matches('/') };
-    let cn_base = if cn_base.trim().is_empty() { "https://bailian.console.aliyun.com" } else { cn_base.trim().trim_end_matches('/') };
+    let intl_base = if intl_base.trim().is_empty() {
+        "https://modelstudio.console.alibabacloud.com"
+    } else {
+        intl_base.trim().trim_end_matches('/')
+    };
+    let cn_base = if cn_base.trim().is_empty() {
+        "https://bailian.console.aliyun.com"
+    } else {
+        cn_base.trim().trim_end_matches('/')
+    };
     let intl = Region {
         base: intl_base.to_string(),
         region_id: "ap-southeast-1",
@@ -72,23 +85,38 @@ fn fail(detail: String, retryable: bool) -> Failure {
 }
 
 fn business_failure(container: &Value, code: i64) -> Failure {
-    let mut message = field(container, &["statusMessage", "status_msg", "message", "msg"])
-        .and_then(as_text)
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
+    let mut message = field(
+        container,
+        &["statusMessage", "status_msg", "message", "msg"],
+    )
+    .and_then(as_text)
+    .map(|s| s.trim().to_string())
+    .unwrap_or_default();
     let lower = message.to_lowercase();
     if code == 401 || code == 403 || lower.contains("api key") || lower.contains("unauthorized") {
         return fail(text("error.alibaba-coding.key-invalid-region"), false);
     }
-    if lower.contains("needlogin") || lower.contains("log in") || lower.contains("login") || lower.contains("console session") {
+    if lower.contains("needlogin")
+        || lower.contains("log in")
+        || lower.contains("login")
+        || lower.contains("console session")
+    {
         return fail(text("error.alibaba-coding.use-console-cookie"), false);
     }
-    if lower.contains("not found") || lower.contains("no such") || lower.contains("region") || lower.contains("commodity") {
+    if lower.contains("not found")
+        || lower.contains("no such")
+        || lower.contains("region")
+        || lower.contains("commodity")
+    {
         if message.is_empty() {
             message = tr_args("error.alibaba-coding.business-code", &[code.to_string()]);
         }
         return fail(
-            format!("{}{}", text("error.alibaba-coding.no-subscription-region-prefix"), truncate(&message, 160)),
+            format!(
+                "{}{}",
+                text("error.alibaba-coding.no-subscription-region-prefix"),
+                truncate(&message, 160)
+            ),
             true,
         );
     }
@@ -96,7 +124,11 @@ fn business_failure(container: &Value, code: i64) -> Failure {
         message = tr_args("error.alibaba-coding.business-code", &[code.to_string()]);
     }
     fail(
-        format!("{}{}", text("error.alibaba-coding.query-failed-prefix"), truncate(&message, 160)),
+        format!(
+            "{}{}",
+            text("error.alibaba-coding.query-failed-prefix"),
+            truncate(&message, 160)
+        ),
         false,
     )
 }
@@ -109,7 +141,9 @@ fn business_error(payload: &Value) -> Option<Failure> {
         }
     }
     for container in &containers {
-        if let Some(code) = field(container, &["statusCode", "status_code"]).and_then(|v| as_text(v)) {
+        if let Some(code) =
+            field(container, &["statusCode", "status_code"]).and_then(|v| as_text(v))
+        {
             if let Ok(code) = code.trim().parse::<f64>() {
                 let code = code as i64;
                 if code != 0 && code != 200 {
@@ -117,7 +151,11 @@ fn business_error(payload: &Value) -> Option<Failure> {
                 }
             }
         }
-        let raw = field(container, &["code", "status"]).and_then(as_text).unwrap_or_default().trim().to_string();
+        let raw = field(container, &["code", "status"])
+            .and_then(as_text)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         if !raw.is_empty() {
             let lower = raw.to_lowercase();
             if lower.contains("needlogin") || lower == "console_need_login" {
@@ -153,9 +191,12 @@ fn has_quota_keys(object: &Value) -> bool {
         return false;
     };
     [
-        "per5HourUsedQuota", "per5HourTotalQuota",
-        "perWeekUsedQuota", "perWeekTotalQuota",
-        "perBillMonthUsedQuota", "perBillMonthTotalQuota",
+        "per5HourUsedQuota",
+        "per5HourTotalQuota",
+        "perWeekUsedQuota",
+        "perWeekTotalQuota",
+        "perBillMonthUsedQuota",
+        "perBillMonthTotalQuota",
     ]
     .iter()
     .any(|k| map.contains_key(*k))
@@ -206,9 +247,12 @@ fn active_score(instance: &Value, now_secs: i64) -> i32 {
     if let Some(active) = to_bool(field(instance, &["isActive", "active"])) {
         return if active { 3 } else { -1 };
     }
-    let raw = field(instance, &["endTime", "periodEndTime", "expireTime", "expirationTime"])
-        .and_then(as_text)
-        .unwrap_or_default();
+    let raw = field(
+        instance,
+        &["endTime", "periodEndTime", "expireTime", "expirationTime"],
+    )
+    .and_then(as_text)
+    .unwrap_or_default();
     if let Some(expiry) = parse_flex_time(&raw) {
         if expiry > now_secs {
             return 1;
@@ -258,7 +302,14 @@ fn find_quota_info(instance: Option<&Value>, root: &Value) -> Option<Value> {
 }
 
 fn plan_name(value: &Value) -> String {
-    for key in ["planName", "plan_name", "instanceName", "instance_name", "packageName", "package_name"] {
+    for key in [
+        "planName",
+        "plan_name",
+        "instanceName",
+        "instance_name",
+        "packageName",
+        "package_name",
+    ] {
         if let Some(text) = value.get(key).and_then(as_text) {
             let trimmed = text.trim();
             if !trimmed.is_empty() {
@@ -282,7 +333,12 @@ fn plan_name(value: &Value) -> String {
 fn numeric(value: Option<&Value>) -> Option<f64> {
     match value? {
         Value::Number(n) => n.as_f64().filter(|v| v.is_finite()),
-        Value::String(s) => s.trim().replace(',', "").parse::<f64>().ok().filter(|v| v.is_finite()),
+        Value::String(s) => s
+            .trim()
+            .replace(',', "")
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite()),
         _ => None,
     }
 }
@@ -294,15 +350,27 @@ pub fn windows_from_quota(quota: &Value) -> Vec<QuotaWindow> {
             "quota.window.5h",
             &["per5HourUsedQuota", "perFiveHourUsedQuota"],
             &["per5HourTotalQuota", "perFiveHourTotalQuota"],
-            &["per5HourQuotaNextRefreshTime", "perFiveHourQuotaNextRefreshTime"],
+            &[
+                "per5HourQuotaNextRefreshTime",
+                "perFiveHourQuotaNextRefreshTime",
+            ],
         ),
-        ("weekly", "quota.window.weekly", &["perWeekUsedQuota"], &["perWeekTotalQuota"], &["perWeekQuotaNextRefreshTime"]),
+        (
+            "weekly",
+            "quota.window.weekly",
+            &["perWeekUsedQuota"],
+            &["perWeekTotalQuota"],
+            &["perWeekQuotaNextRefreshTime"],
+        ),
         (
             "monthly",
             "quota.window.monthly",
             &["perBillMonthUsedQuota", "perMonthUsedQuota"],
             &["perBillMonthTotalQuota", "perMonthTotalQuota"],
-            &["perBillMonthQuotaNextRefreshTime", "perMonthQuotaNextRefreshTime"],
+            &[
+                "perBillMonthQuotaNextRefreshTime",
+                "perMonthQuotaNextRefreshTime",
+            ],
         ),
     ];
     let mut windows = Vec::new();
@@ -316,7 +384,9 @@ pub fn windows_from_quota(quota: &Value) -> Vec<QuotaWindow> {
             continue;
         }
         let percent = percent_from_used(used, total);
-        let reset_raw = field(quota, reset_keys).and_then(as_text).unwrap_or_default();
+        let reset_raw = field(quota, reset_keys)
+            .and_then(as_text)
+            .unwrap_or_default();
         windows.push(QuotaWindow {
             key: key.into(),
             label: text(label_key),
@@ -330,17 +400,23 @@ pub fn windows_from_quota(quota: &Value) -> Vec<QuotaWindow> {
     windows
 }
 
-pub fn parse_payload(payload: &Value, now_secs: i64) -> Result<Snapshot, Failure> {
+fn parse_payload(payload: &Value, now_secs: i64) -> Result<Snapshot, Failure> {
     if let Some(failure) = business_error(payload) {
         return Err(failure);
     }
-    let instances: Vec<Value> = find_array(payload, &["codingPlanInstanceInfos", "coding_plan_instance_infos"])
-        .map(|list| list.into_iter().filter(|v| v.is_object()).collect())
-        .unwrap_or_default();
+    let instances: Vec<Value> = find_array(
+        payload,
+        &["codingPlanInstanceInfos", "coding_plan_instance_infos"],
+    )
+    .map(|list| list.into_iter().filter(|v| v.is_object()).collect())
+    .unwrap_or_default();
     let instance = pick_instance(&instances, now_secs);
     let Some(quota) = find_quota_info(instance.as_ref(), payload) else {
         return Err(Failure {
-            error: ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.alibaba-coding.no-quota-data")),
+            error: ProviderError::with_detail(
+                ErrorCode::InvalidResponse,
+                text("error.alibaba-coding.no-quota-data"),
+            ),
             retryable: false,
         });
     };
@@ -354,7 +430,10 @@ pub fn parse_payload(payload: &Value, now_secs: i64) -> Result<Snapshot, Failure
     let windows = windows_from_quota(&quota);
     if windows.is_empty() {
         return Err(Failure {
-            error: ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.alibaba-coding.no-displayable-windows")),
+            error: ProviderError::with_detail(
+                ErrorCode::InvalidResponse,
+                text("error.alibaba-coding.no-displayable-windows"),
+            ),
             retryable: false,
         });
     }
@@ -389,16 +468,23 @@ fn fetch_region(ctx: &QueryContext<'_>, key: &str, region: &Region) -> Result<Sn
         ("Origin", region.base.as_str()),
         ("Referer", region.referer.as_str()),
     ];
-    let response = post_json_raw(&quota_url(region), &headers, &body, ctx.timeout).map_err(|e| Failure {
-        error: ProviderError::with_detail(e.code, text("error.alibaba-coding.query-failed-prefix")),
-        retryable: false,
-    })?;
+    let response =
+        post_json_raw(&quota_url(region), &headers, &body, ctx.timeout).map_err(|e| Failure {
+            error: ProviderError::with_detail(
+                e.code,
+                text("error.alibaba-coding.query-failed-prefix"),
+            ),
+            retryable: false,
+        })?;
     match response.status {
         401 | 403 => {
             return Err(fail(text("error.alibaba-coding.key-invalid-region"), false));
         }
         404 => {
-            return Err(fail(text("error.alibaba-coding.no-subscription-region"), true));
+            return Err(fail(
+                text("error.alibaba-coding.no-subscription-region"),
+                true,
+            ));
         }
         s if !(200..=299).contains(&s) => {
             return Err(fail(
@@ -406,7 +492,10 @@ fn fetch_region(ctx: &QueryContext<'_>, key: &str, region: &Region) -> Result<Sn
                     "{}HTTP {}: {}",
                     text("error.alibaba-coding.query-failed-prefix"),
                     s,
-                    truncate(&crate::quota::redact::redact_detail(&response.body, &[key]), 280)
+                    truncate(
+                        &crate::quota::redact::redact_detail(&response.body, &[key]),
+                        280
+                    )
                 ),
                 false,
             ));
@@ -482,23 +571,37 @@ mod tests {
         let snap = parse_payload(&payload, 1_700_000_000).unwrap();
         assert_eq!(snap.plan, "Pro");
         assert_eq!(snap.windows[0].used_percent, 10.0);
-        let implicit = parse_payload(&json!({"codingPlanQuotaInfo": {"perWeekUsedQuota": 1, "perWeekTotalQuota": 4}}), 0).unwrap();
+        let implicit = parse_payload(
+            &json!({"codingPlanQuotaInfo": {"perWeekUsedQuota": 1, "perWeekTotalQuota": 4}}),
+            0,
+        )
+        .unwrap();
         assert_eq!(implicit.plan, "Coding Plan");
-        let login = business_error(&json!({"statusCode": 400, "statusMessage": "needLogin"})).unwrap();
-        assert_eq!(login.error.detail, text("error.alibaba-coding.use-console-cookie"));
+        let login =
+            business_error(&json!({"statusCode": 400, "statusMessage": "needLogin"})).unwrap();
+        assert_eq!(
+            login.error.detail,
+            text("error.alibaba-coding.use-console-cookie")
+        );
         assert!(!login.retryable);
-        let region = business_error(&json!({"code": 500, "message": "commodity not found"})).unwrap();
+        let region =
+            business_error(&json!({"code": 500, "message": "commodity not found"})).unwrap();
         assert!(region.retryable);
         assert!(business_error(&json!({"code": "200", "statusCode": 0})).is_none());
     }
 
     #[test]
     fn retries_cn_region_after_intl_404() {
-        let server = MockServer::start(vec![("/data/api.json", MockResponse::with_status(404, r#"{"message":"no subscription in region"}"#))]);
+        let server = MockServer::start(vec![(
+            "/data/api.json",
+            MockResponse::with_status(404, r#"{"message":"no subscription in region"}"#),
+        )]);
         let account = Account::default();
         let mut fields = Fields::new();
         fields.insert("API_KEY".into(), "sk-ali".into());
-        let endpoints = Endpoints { base_url: Some(server.base_url()) };
+        let endpoints = Endpoints {
+            base_url: Some(server.base_url()),
+        };
         let ctx = QueryContext::simple(&account, &fields, &endpoints);
         let err = ALIBABA.query(&ctx).unwrap_err();
         assert!(err.detail.contains("没有可用"), "detail = {}", err.detail);

@@ -15,16 +15,7 @@ export interface Preferences {
   minute_interval: number
   minute_chart: 'line' | 'bar'
   provider_order?: string[]
-  ring_order?: string[]
   extra_pins?: string[] | null
-  ring_follow_theme: boolean
-  ring_color: string
-  ring_width: number
-  floating: 'ball' | 'light_ring' | 'hidden'
-  size: number
-  edge_hide: boolean
-  counterclockwise: boolean
-  auto_collapse: boolean
   panel_locked: boolean
   autostart: boolean
   interval: number
@@ -42,9 +33,6 @@ export interface Preferences {
   pricing: { enabled: boolean; periods: string[][]; weekdays: number[]; holidays: string }
   preview: boolean
   skipped: string
-  pet_preview: boolean
-  pets: string[]
-  pet_show_ball: boolean
   roots: Record<string, string>
   webhook_enabled?: boolean
   webhook_url?: string
@@ -106,20 +94,6 @@ export interface CatalogProvider {
   docs_url: string
   key_optional: boolean
   fields: CatalogField[]
-}
-/** 额度历史小时桶（后端 `quota_history` 命令返回）。 */
-export interface HistoryWindow {
-  key: string
-  label: string
-  percent: number
-  status: string
-  resetAt?: number | null
-}
-export interface HistoryPoint {
-  capturedAt: number
-  status: string
-  maxPercent: number
-  windows: HistoryWindow[]
 }
 export interface Status {
   revision: string

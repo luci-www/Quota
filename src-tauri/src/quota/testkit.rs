@@ -91,10 +91,10 @@ impl MockServer {
                                 .next()
                                 .unwrap_or_default()
                                 .to_string();
-                            let response = routes_bg
-                                .get(&path_only)
-                                .cloned()
-                                .unwrap_or_else(|| MockResponse::with_status(404, r#"{"error":"not found"}"#));
+                            let response =
+                                routes_bg.get(&path_only).cloned().unwrap_or_else(|| {
+                                    MockResponse::with_status(404, r#"{"error":"not found"}"#)
+                                });
                             requests_bg.lock().unwrap().push(request);
                             write_response(&mut stream, &response);
                         }
@@ -184,7 +184,12 @@ fn read_request(stream: &mut TcpStream) -> Option<RecordedRequest> {
         body.resize(content_length, 0);
         let _ = reader.read_exact(&mut body);
     }
-    Some(RecordedRequest { method, path, headers, body: String::from_utf8_lossy(&body).to_string() })
+    Some(RecordedRequest {
+        method,
+        path,
+        headers,
+        body: String::from_utf8_lossy(&body).to_string(),
+    })
 }
 
 fn write_response(stream: &mut TcpStream, response: &MockResponse) {

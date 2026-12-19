@@ -4,7 +4,8 @@ use crate::quota::http::get_json;
 use crate::quota::i18n::text;
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status,
+    WindowStatus,
 };
 use crate::quota::util::{as_f64, clamp_percent, now, parse_flex_time};
 use serde_json::Value;
@@ -16,7 +17,11 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "Cline Pass",
     description: "provider.clinepass.description",
     credential: CredentialKind::ApiKey,
-    fields: &[FieldSpec::secret("API_KEY", "API Key", "provider.clinepass.keyHint")],
+    fields: &[FieldSpec::secret(
+        "API_KEY",
+        "API Key",
+        "provider.clinepass.keyHint",
+    )],
     key_optional: false,
     docs_url: "https://cline.bot",
 };
@@ -33,7 +38,9 @@ impl Provider for ClinePassProvider {
         let auth = format!("Bearer {key}");
         let url = format!(
             "{}/api/v1/users/me/plan/usage-limits",
-            ctx.endpoints.base("https://api.cline.bot").trim_end_matches('/')
+            ctx.endpoints
+                .base("https://api.cline.bot")
+                .trim_end_matches('/')
         );
         let value = get_json(&url, &[("Authorization", auth.as_str())], &[key])?;
         parse_clinepass(&value)
@@ -50,7 +57,10 @@ pub fn clinepass_window(kind: &str) -> Option<(&'static str, String)> {
 }
 
 pub fn parse_clinepass(value: &Value) -> Result<Snapshot, ProviderError> {
-    let success = value.get("success").and_then(Value::as_bool).unwrap_or(false);
+    let success = value
+        .get("success")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     if !success {
         return Err(ProviderError::with_detail(
             ErrorCode::ApiError,
@@ -71,7 +81,10 @@ pub fn parse_clinepass(value: &Value) -> Result<Snapshot, ProviderError> {
         .cloned()
         .unwrap_or_default();
     for limit in limits {
-        let kind = limit.get("type").and_then(Value::as_str).unwrap_or_default();
+        let kind = limit
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let Some((key, label)) = clinepass_window(kind) else {
             continue;
         };
@@ -91,7 +104,10 @@ pub fn parse_clinepass(value: &Value) -> Result<Snapshot, ProviderError> {
             used_percent: percent,
             status: window_status,
             detail: String::new(),
-            reset_at: limit.get("resetsAt").and_then(Value::as_str).and_then(parse_flex_time),
+            reset_at: limit
+                .get("resetsAt")
+                .and_then(Value::as_str)
+                .and_then(parse_flex_time),
             minutes: 0,
         });
     }

@@ -4,17 +4,10 @@ import vue from '@vitejs/plugin-vue'
 export default defineConfig({
   plugins: [vue()],
   clearScreen: false,
-  // 桌宠构建会持续生成大量图像和压缩包，不参与前端热更新或依赖扫描。
+  // 桌面壳与构建产物不参与前端热更新或依赖扫描。
   server: {
     watch: {
-      ignored: [
-        '**/src-tauri/**',
-        '**/build/**',
-        '**/dist*/**',
-        '**/pet_host/bin/**',
-        '**/pet_host/obj/**',
-        '**/third_party/**',
-      ],
+      ignored: ['**/src-tauri/**', '**/build/**', '**/dist*/**'],
     },
   },
   optimizeDeps: { entries: ['index.html'] },

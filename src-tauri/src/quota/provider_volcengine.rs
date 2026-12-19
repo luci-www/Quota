@@ -7,7 +7,8 @@ use crate::quota::http::post_json_raw;
 use crate::quota::i18n::text;
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status,
+    WindowStatus,
 };
 use crate::quota::util::{clamp_percent, now};
 use serde_json::Value;
@@ -21,8 +22,16 @@ pub const INFO: ProviderInfo = ProviderInfo {
     description: "provider.volcengine.description",
     credential: CredentialKind::ApiKey,
     fields: &[
-        FieldSpec::secret("ACCESS_KEY_ID", "provider.volcengine.accessKeyId", "provider.volcengine.accessKeyIdHint"),
-        FieldSpec::secret("SECRET_ACCESS_KEY", "provider.volcengine.secretAccessKey", "provider.volcengine.secretAccessKeyHint"),
+        FieldSpec::secret(
+            "ACCESS_KEY_ID",
+            "provider.volcengine.accessKeyId",
+            "provider.volcengine.accessKeyIdHint",
+        ),
+        FieldSpec::secret(
+            "SECRET_ACCESS_KEY",
+            "provider.volcengine.secretAccessKey",
+            "provider.volcengine.secretAccessKeyHint",
+        ),
     ],
     key_optional: false,
     docs_url: "https://console.volcengine.com/ark/region:cn-beijing/coding-plan",
@@ -117,9 +126,8 @@ fn authorization(ak: &str, sk: &str, host: &str, date: &str, body_hash: &str) ->
     let canonical_headers = format!(
         "content-type:application/json\nhost:{host}\nx-content-sha256:{body_hash}\nx-date:{date}\n"
     );
-    let canonical_request = format!(
-        "POST\n/\n{QUERY}\n{canonical_headers}\n{signed_headers}\n{body_hash}"
-    );
+    let canonical_request =
+        format!("POST\n/\n{QUERY}\n{canonical_headers}\n{signed_headers}\n{body_hash}");
     let canonical_hash = hex(&Sha256::digest(canonical_request.as_bytes()));
     let short_date = &date[..8.min(date.len())];
     let scope = format!("{short_date}/{REGION}/{SERVICE}/request");
@@ -185,7 +193,8 @@ pub fn parse_afp_usage(value: &Value) -> Result<Snapshot, ProviderError> {
         return Err(ProviderError::with_detail(
             if message.is_empty() {
                 ErrorCode::ApiError
-            } else if message.to_ascii_lowercase().contains("access") || message.contains("签名") {
+            } else if message.to_ascii_lowercase().contains("access") || message.contains("签名")
+            {
                 ErrorCode::AuthExpired
             } else {
                 ErrorCode::ApiError
@@ -216,7 +225,13 @@ pub fn parse_afp_usage(value: &Value) -> Result<Snapshot, ProviderError> {
     let _ = window(value, "AFPFiveHour", "quota.window.5h", 300, &mut snap)
         | window(value, "AFPDaily", "quota.window.daily", 1440, &mut snap)
         | window(value, "AFPWeekly", "quota.window.weekly", 10080, &mut snap)
-        | window(value, "AFPMonthly", "quota.window.monthly", 43200, &mut snap);
+        | window(
+            value,
+            "AFPMonthly",
+            "quota.window.monthly",
+            43200,
+            &mut snap,
+        );
     if snap.windows.is_empty() {
         return Err(ProviderError::with_detail(
             ErrorCode::ApiError,
@@ -257,8 +272,20 @@ mod tests {
 
     #[test]
     fn signature_is_deterministic_and_well_formed() {
-        let a = authorization("AKLTtest", "secret", "ark.cn-beijing.volcengineapi.com", "20261219T060000Z", "hash");
-        let b = authorization("AKLTtest", "secret", "ark.cn-beijing.volcengineapi.com", "20261219T060000Z", "hash");
+        let a = authorization(
+            "AKLTtest",
+            "secret",
+            "ark.cn-beijing.volcengineapi.com",
+            "20261219T060000Z",
+            "hash",
+        );
+        let b = authorization(
+            "AKLTtest",
+            "secret",
+            "ark.cn-beijing.volcengineapi.com",
+            "20261219T060000Z",
+            "hash",
+        );
         assert_eq!(a, b);
         assert!(a.starts_with("HMAC-SHA256 Credential=AKLTtest/20261219/cn-beijing/ark/request, SignedHeaders=content-type;host;x-content-sha256;x-date, Signature="));
         assert_eq!(a.rsplit("Signature=").next().unwrap().len(), 64);
@@ -268,6 +295,9 @@ mod tests {
     fn error_response_reports_missing_quota() {
         let value = json!({"ResponseMetadata": {"Error": {"Code": "AccessDenied", "Message": "signature mismatch"}}});
         let err = parse_afp_usage(&value).unwrap_err();
-        assert!(matches!(err.code, ErrorCode::ApiError | ErrorCode::AuthExpired));
+        assert!(matches!(
+            err.code,
+            ErrorCode::ApiError | ErrorCode::AuthExpired
+        ));
     }
 }

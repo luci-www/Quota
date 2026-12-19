@@ -4,7 +4,8 @@ use crate::quota::http::get_json;
 use crate::quota::i18n::text;
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status,
+    WindowStatus,
 };
 use crate::quota::util::{clamp_percent, now};
 use serde_json::Value;
@@ -16,7 +17,11 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "Z.ai Coding Plan",
     description: "provider.zai.description",
     credential: CredentialKind::ApiKey,
-    fields: &[FieldSpec::secret("API_KEY", "API Key", "provider.zai.keyHint")],
+    fields: &[FieldSpec::secret(
+        "API_KEY",
+        "API Key",
+        "provider.zai.keyHint",
+    )],
     key_optional: false,
     docs_url: "https://github.com/deviffyy/OpenQuota",
 };
@@ -119,7 +124,10 @@ pub fn parse_zai(value: &Value) -> Result<Snapshot, ProviderError> {
         } else if window_status == WindowStatus::Warning && snap.status == Status::Ok {
             snap.status = Status::Warning;
         }
-        let reset_ms = item.get("nextResetTime").and_then(Value::as_i64).unwrap_or(0);
+        let reset_ms = item
+            .get("nextResetTime")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
         snap.windows.push(QuotaWindow {
             key,
             label,

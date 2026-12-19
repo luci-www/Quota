@@ -165,28 +165,61 @@ mod tests {
             "warp",
             "zai",
         ] {
-            assert!(ids.contains(&expected), "missing provider {expected}; ids = {ids:?}");
+            assert!(
+                ids.contains(&expected),
+                "missing provider {expected}; ids = {ids:?}"
+            );
         }
         assert_eq!(ids.len(), 31);
         // 展示名 / 说明经过语言包翻译（没有残留 provider.* key）
         for p in &all {
-            assert!(!p.name.starts_with("provider."), "untranslated name for {}", p.id);
-            assert!(!p.description.starts_with("provider."), "untranslated description for {}", p.id);
+            assert!(
+                !p.name.starts_with("provider."),
+                "untranslated name for {}",
+                p.id
+            );
+            assert!(
+                !p.description.starts_with("provider."),
+                "untranslated description for {}",
+                p.id
+            );
             for f in &p.fields {
-                assert!(!f.label.starts_with("provider."), "untranslated label for {}: {}", p.id, f.label);
-                assert!(!f.hint.starts_with("provider."), "untranslated hint for {}: {}", p.id, f.hint);
+                assert!(
+                    !f.label.starts_with("provider."),
+                    "untranslated label for {}: {}",
+                    p.id,
+                    f.label
+                );
+                assert!(
+                    !f.hint.starts_with("provider."),
+                    "untranslated hint for {}: {}",
+                    p.id,
+                    f.hint
+                );
             }
         }
         let custom = catalog_entry("custom").unwrap();
         assert_eq!(custom.credential, "custom");
         assert_eq!(custom.fields[0].name, "CONFIG");
         assert!(custom.fields[0].multiline);
-        assert_eq!(catalog_entry("claude-web").unwrap().credential, "browser_session");
-        assert_eq!(login_url("cursor-web"), Some("https://cursor.com/dashboard"));
+        assert_eq!(
+            catalog_entry("claude-web").unwrap().credential,
+            "browser_session"
+        );
+        assert_eq!(
+            login_url("cursor-web"),
+            Some("https://cursor.com/dashboard")
+        );
         assert_eq!(login_url("trae-cn"), Some("https://www.trae.cn/usage"));
-        assert_eq!(login_url("qoder-cn"), Some("https://qoder.cn/account/usage"));
+        assert_eq!(
+            login_url("qoder-cn"),
+            Some("https://qoder.cn/account/usage")
+        );
         assert_eq!(login_url("doubao"), Some("https://www.doubao.com/chat/"));
-        assert_eq!(login_url("doubao-work"), Some("https://www.doubao.com/work/"));
+        assert_eq!(
+            login_url("doubao-work"),
+            Some("https://www.doubao.com/work/")
+        );
         assert_eq!(login_url("openrouter"), None);
         assert!(is_quota_provider("openrouter"));
         assert!(!is_quota_provider("codex"));

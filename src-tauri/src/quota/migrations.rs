@@ -15,13 +15,12 @@ pub struct Migration {
 }
 
 /// 全部迁移（按 version 升序）。
-pub const MIGRATIONS: &[Migration] = &[
-    Migration {
-        version: 1,
-        name: "quota_history_hourly",
-        // 字段语义对齐 QuotaPanel `QuotaHistory`：captured_at 为小时桶起点（UTC epoch 秒，3600 的整数倍）；
-        // 同一账户同一小时只保留一行（UNIQUE），重复写入用 upsert 取更高峰值（max_percent / status）。
-        sql: "
+pub const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "quota_history_hourly",
+    // 字段语义对齐 QuotaPanel `QuotaHistory`：captured_at 为小时桶起点（UTC epoch 秒，3600 的整数倍）；
+    // 同一账户同一小时只保留一行（UNIQUE），重复写入用 upsert 取更高峰值（max_percent / status）。
+    sql: "
             CREATE TABLE IF NOT EXISTS quota_history (
                 id           INTEGER PRIMARY KEY AUTOINCREMENT,
                 account_id   TEXT    NOT NULL,
@@ -35,8 +34,7 @@ pub const MIGRATIONS: &[Migration] = &[
             CREATE INDEX IF NOT EXISTS idx_quota_history_account_time
                 ON quota_history(account_id, captured_at);
         ",
-    },
-];
+}];
 
 /// 当前 schema 版本（SQLite `user_version`，新建库为 0）。
 pub fn schema_version(conn: &Connection) -> Result<i64, String> {
@@ -140,7 +138,15 @@ mod tests {
             .collect();
         assert_eq!(
             cols,
-            ["id", "account_id", "captured_at", "status", "max_percent", "windows_json", "created_at"]
+            [
+                "id",
+                "account_id",
+                "captured_at",
+                "status",
+                "max_percent",
+                "windows_json",
+                "created_at"
+            ]
         );
     }
 
@@ -164,10 +170,19 @@ mod tests {
             .unwrap();
         assert_eq!(count, 1);
         let recorded: i64 = conn
-            .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
             .unwrap();
-        assert_eq!(recorded, MIGRATIONS.len() as i64, "re-running migrate must not duplicate records");
-        assert_eq!(schema_version(&conn).unwrap(), MIGRATIONS.last().unwrap().version);
+        assert_eq!(
+            recorded,
+            MIGRATIONS.len() as i64,
+            "re-running migrate must not duplicate records"
+        );
+        assert_eq!(
+            schema_version(&conn).unwrap(),
+            MIGRATIONS.last().unwrap().version
+        );
     }
 
     #[test]
@@ -181,10 +196,20 @@ mod tests {
                  max_percent = MAX(quota_history.max_percent, excluded.max_percent),
                  status = CASE WHEN excluded.max_percent > quota_history.max_percent THEN excluded.status ELSE quota_history.status END,
                  windows_json = CASE WHEN excluded.max_percent > quota_history.max_percent THEN excluded.windows_json ELSE quota_history.windows_json END";
-        conn.execute(insert_sql, params!["acc-1", hour, "ok", 20.0, "[1]", 1i64]).unwrap();
-        conn.execute(insert_sql, params!["acc-1", hour, "warning", 85.0, "[2]", 2i64]).unwrap();
-        conn.execute(insert_sql, params!["acc-1", hour, "exceeded", 110.0, "[3]", 3i64]).unwrap();
-        conn.execute(insert_sql, params!["acc-1", hour, "ok", 5.0, "[4]", 4i64]).unwrap();
+        conn.execute(insert_sql, params!["acc-1", hour, "ok", 20.0, "[1]", 1i64])
+            .unwrap();
+        conn.execute(
+            insert_sql,
+            params!["acc-1", hour, "warning", 85.0, "[2]", 2i64],
+        )
+        .unwrap();
+        conn.execute(
+            insert_sql,
+            params!["acc-1", hour, "exceeded", 110.0, "[3]", 3i64],
+        )
+        .unwrap();
+        conn.execute(insert_sql, params!["acc-1", hour, "ok", 5.0, "[4]", 4i64])
+            .unwrap();
         let (status, max_percent, windows_json): (String, f64, String) = conn
             .query_row(
                 "SELECT status, max_percent, windows_json FROM quota_history WHERE account_id='acc-1' AND captured_at=?1",
@@ -197,7 +222,8 @@ mod tests {
         assert_eq!(windows_json, "[3]");
 
         // 不同账户同一小时互不冲突。
-        conn.execute(insert_sql, params!["acc-2", hour, "ok", 1.0, "[]", 5i64]).unwrap();
+        conn.execute(insert_sql, params!["acc-2", hour, "ok", 1.0, "[]", 5i64])
+            .unwrap();
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM quota_history", [], |row| row.get(0))
             .unwrap();
@@ -229,7 +255,10 @@ mod tests {
         // 版本停在 1：第一条已提交，失败的第二条回滚（second_table 不存在），第三条未执行。
         assert_eq!(schema_version(&conn).unwrap(), 1);
         assert!(table_exists(&conn, "first_table"));
-        assert!(!table_exists(&conn, "second_table"), "partial DDL in broken migration must roll back");
+        assert!(
+            !table_exists(&conn, "second_table"),
+            "partial DDL in broken migration must roll back"
+        );
         assert!(!table_exists(&conn, "third_table"));
         let recorded: Vec<i64> = conn
             .prepare("SELECT version FROM schema_migrations ORDER BY version")
@@ -238,14 +267,22 @@ mod tests {
             .unwrap()
             .map(Result::unwrap)
             .collect();
-        assert_eq!(recorded, vec![1], "only the committed migration may be recorded");
+        assert_eq!(
+            recorded,
+            vec![1],
+            "only the committed migration may be recorded"
+        );
     }
 
     #[test]
     fn migrations_are_strictly_increasing_and_skipped_when_already_applied() {
         let mut prev = 0;
         for m in MIGRATIONS {
-            assert!(m.version > prev, "migration version must increase: {} after {prev}", m.version);
+            assert!(
+                m.version > prev,
+                "migration version must increase: {} after {prev}",
+                m.version
+            );
             prev = m.version;
         }
         let mut conn = memory();
@@ -261,6 +298,9 @@ mod tests {
         assert_eq!(hour_bucket(0), 0);
         assert_eq!(hour_bucket(3599), 0);
         assert_eq!(hour_bucket(3600), 3600);
-        assert_eq!(hour_bucket(1_763_000_123), 1_763_000_123 - 1_763_000_123 % 3600);
+        assert_eq!(
+            hour_bucket(1_763_000_123),
+            1_763_000_123 - 1_763_000_123 % 3600
+        );
     }
 }

@@ -235,7 +235,10 @@ mod tests {
         use super::quota::*;
         let id = "0123456789abcdef0123456789abcdef";
         let rev = "fedcba9876543210fedcba9876543210";
-        assert_eq!(target(id, rev, "API_KEY"), format!("Quota/v1/{id}/{rev}/API_KEY"));
+        assert_eq!(
+            target(id, rev, "API_KEY"),
+            format!("Quota/v1/{id}/{rev}/API_KEY")
+        );
         assert!(valid_part(id));
         assert!(valid_part("API_KEY"));
         assert!(valid_part("session-cookie"));

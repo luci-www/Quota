@@ -39,11 +39,6 @@ pub struct Monitor {
     jobs: Mutex<HashMap<String, Job>>,
     codex: Mutex<crate::usage::Scanner>,
 }
-impl Monitor {
-    pub fn status(&self, id: &str) -> Option<Status> {
-        self.jobs.lock().ok()?.get(id).map(|job| job.status.clone())
-    }
-}
 pub type SharedMonitor = Arc<Monitor>;
 
 #[tauri::command]
@@ -408,7 +403,9 @@ fn collect(app: AppHandle, account: Account) {
     };
     let delay = match status.error.as_str() {
         "" => base,
-        "AUTH_EXPIRED" | "PERMISSION_DENIED" | "NOT_CONFIGURED" | "HUMAN_VERIFICATION_REQUIRED" => 900,
+        "AUTH_EXPIRED" | "PERMISSION_DENIED" | "NOT_CONFIGURED" | "HUMAN_VERIFICATION_REQUIRED" => {
+            900
+        }
         _ => base.saturating_mul(1 << job.failures).min(900),
     };
     job.next = Some(Instant::now() + Duration::from_secs(delay));
@@ -431,7 +428,6 @@ fn collect(app: AppHandle, account: Account) {
     }
 }
 
-
 /// 把 quto 扩展 provider 的 Reading 转成统一 Snapshot（历史 / Webhook 用）。
 fn quota_snapshot_from_reading(account: &Account, r: &Reading) -> crate::quota::types::Snapshot {
     use crate::quota::types::{QuotaWindow, Snapshot, Status, WindowStatus};
@@ -451,7 +447,10 @@ fn quota_snapshot_from_reading(account: &Account, r: &Reading) -> crate::quota::
             }
         })
         .collect();
-    let max_used = windows.iter().map(|w| w.used_percent).fold(0.0_f64, f64::max);
+    let max_used = windows
+        .iter()
+        .map(|w| w.used_percent)
+        .fold(0.0_f64, f64::max);
     Snapshot {
         account_id: account.id.clone(),
         provider: account.provider.clone(),
@@ -465,13 +464,24 @@ fn quota_snapshot_from_reading(account: &Account, r: &Reading) -> crate::quota::
 }
 
 /// Quota 扩展 provider 的附加处理：额度历史落库 + Webhook 提醒（后台线程）。
-fn record_quota_extras(app: &AppHandle, dir: &Path, account: &Account, data: &Reading, prefs: &Prefs) {
+fn record_quota_extras(
+    app: &AppHandle,
+    dir: &Path,
+    account: &Account,
+    data: &Reading,
+    prefs: &Prefs,
+) {
     let now = chrono::Utc::now().timestamp();
     let at = if data.at > 0 { data.at } else { now };
     let snapshot = quota_snapshot_from_reading(account, data);
     if let Ok(mut conn) = crate::quota::history::open(dir) {
-        let _ = crate::quota::history::record_history(&mut conn, std::slice::from_ref(&snapshot), at);
-        let _ = crate::quota::history::prune_history(&conn, now, crate::quota::history::HISTORY_RETENTION_SECS);
+        let _ =
+            crate::quota::history::record_history(&mut conn, std::slice::from_ref(&snapshot), at);
+        let _ = crate::quota::history::prune_history(
+            &conn,
+            now,
+            crate::quota::history::HISTORY_RETENTION_SECS,
+        );
     }
     let opts = crate::quota::webhook::AlertOptions {
         enabled: prefs.webhook_enabled,
@@ -542,7 +552,7 @@ pub fn start(app: AppHandle) {
                         .iter()
                         .any(|a| a.id == *id && config.enabled(a))
                 });
-                // 只有需要显示组织余额的订阅才关联刷新，单独开启细环或后台采集仍按各自设置。
+                // 只有需要显示组织余额的订阅才关联刷新，单独开启面板显示或后台采集仍按各自设置。
                 let pro = config.accounts.iter().any(|a| {
                     a.id == config.prefs.active
                         && a.provider == "codex"

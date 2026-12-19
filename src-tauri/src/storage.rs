@@ -1,4 +1,4 @@
-//! 2.0 使用自己的目录指针。排队到下次启动再复制，此时采集、数据库及桌宠均未启动。
+//! 2.0 使用自己的目录指针。排队到下次启动再复制，此时采集、数据库及后台任务均未启动。
 use crate::settings::Shared;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
@@ -108,8 +108,6 @@ fn migrate(src: &Path, dest: &Path) -> Result<()> {
         "monitor-v2.db",
         "reset-notices-v2.json",
         "cc-switch-bridge.json",
-        "vpet",
-        "extensions/vpet",
     ] {
         let from = src.join(name);
         if !from.exists() {

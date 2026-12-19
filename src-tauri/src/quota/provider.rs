@@ -1,6 +1,8 @@
 //! Provider 接口、元信息、查询上下文与注册表（M1-01 / M1-02）。
 
-use crate::quota::types::{Account, CredentialKind, ErrorCode, FieldSpec, Fields, ProviderError, Snapshot};
+use crate::quota::types::{
+    Account, CredentialKind, ErrorCode, FieldSpec, Fields, ProviderError, Snapshot,
+};
 use std::collections::BTreeMap;
 use std::time::Duration;
 

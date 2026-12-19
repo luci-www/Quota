@@ -8,7 +8,7 @@ use crate::quota::provider_browser::{browser_fetch, READ_BODY_SCRIPT};
 use crate::quota::types::{
     CredentialKind, ErrorCode, ProviderError, QuotaWindow, Snapshot, Status, WindowStatus,
 };
-use crate::quota::util::{as_f64, clamp_percent, format_amount, now, parse_flex_time, percent_from_used};
+use crate::quota::util::{as_f64, format_amount, now, parse_flex_time, percent_from_used};
 use serde_json::Value;
 
 const EMPTY_FIELDS: &[crate::quota::types::FieldSpec] = &[];
@@ -35,13 +35,22 @@ fn push_window(
     let percent = percent_from_used(used.max(0.0), total);
     let window_status = WindowStatus::normalize(false, percent);
     apply_status(snap, window_status);
-    let suffix = if unit.trim().is_empty() { String::new() } else { format!(" {}", unit.trim()) };
+    let suffix = if unit.trim().is_empty() {
+        String::new()
+    } else {
+        format!(" {}", unit.trim())
+    };
     snap.windows.push(QuotaWindow {
         key: key.into(),
         label: label.into(),
         used_percent: percent,
         status: window_status,
-        detail: format!("{} / {}{}", format_amount(used.max(0.0)), format_amount(total), suffix),
+        detail: format!(
+            "{} / {}{}",
+            format_amount(used.max(0.0)),
+            format_amount(total),
+            suffix
+        ),
         reset_at,
         minutes: 0,
     });
@@ -60,13 +69,21 @@ fn time_of(value: &Value) -> Option<i64> {
         Value::Number(n) => {
             if let Some(v) = n.as_i64() {
                 if v > 0 {
-                    return if v >= 1_000_000_000_000 { Some(v / 1000) } else { Some(v) };
+                    return if v >= 1_000_000_000_000 {
+                        Some(v / 1000)
+                    } else {
+                        Some(v)
+                    };
                 }
             }
             let f = n.as_f64()?;
             if f > 0.0 {
                 let v = f as i64;
-                return if v >= 1_000_000_000_000 { Some(v / 1000) } else { Some(v) };
+                return if v >= 1_000_000_000_000 {
+                    Some(v / 1000)
+                } else {
+                    Some(v)
+                };
             }
             None
         }
@@ -116,7 +133,12 @@ pub fn trae_cn_script() -> String {
 }
 
 fn trae_error_code(body: &Value) -> Option<i64> {
-    for candidate in [body, body.get("data").and_then(|v| v.get("data")).unwrap_or(&Value::Null)] {
+    for candidate in [
+        body,
+        body.get("data")
+            .and_then(|v| v.get("data"))
+            .unwrap_or(&Value::Null),
+    ] {
         if let Some(code) = candidate.get("code").and_then(Value::as_i64) {
             return Some(code);
         }
@@ -154,13 +176,20 @@ fn trae_plan_name(product_type: i64) -> &'static str {
 pub fn parse_trae_cn(body: &Value) -> Result<Snapshot, ProviderError> {
     if let Some(code) = trae_error_code(body) {
         if code == 1001 {
-            return Err(ProviderError::with_detail(ErrorCode::AuthExpired, text("error.login-expired")));
+            return Err(ProviderError::with_detail(
+                ErrorCode::AuthExpired,
+                text("error.login-expired"),
+            ));
         }
         if code != 0 {
             let message = text_field(body, &["message", "msg"]);
             return Err(ProviderError::with_detail(
                 ErrorCode::ServerError,
-                if message.is_empty() { format!("TRAE CN 返回错误码 {code}") } else { format!("TRAE CN：{message}") },
+                if message.is_empty() {
+                    format!("TRAE CN 返回错误码 {code}")
+                } else {
+                    format!("TRAE CN：{message}")
+                },
             ));
         }
     }
@@ -171,10 +200,21 @@ pub fn parse_trae_cn(body: &Value) -> Result<Snapshot, ProviderError> {
     let packs = root
         .get("user_entitlement_pack_list")
         .and_then(Value::as_array)
-        .or_else(|| body.get("user_entitlement_pack_list").and_then(Value::as_array))
-        .ok_or_else(|| ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.browser.trae-returned-no-quota-data")))?;
+        .or_else(|| {
+            body.get("user_entitlement_pack_list")
+                .and_then(Value::as_array)
+        })
+        .ok_or_else(|| {
+            ProviderError::with_detail(
+                ErrorCode::InvalidResponse,
+                text("error.browser.trae-returned-no-quota-data"),
+            )
+        })?;
     if packs.is_empty() {
-        return Err(ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.browser.trae-returned-no-quota-data")));
+        return Err(ProviderError::with_detail(
+            ErrorCode::InvalidResponse,
+            text("error.browser.trae-returned-no-quota-data"),
+        ));
     }
 
     let mut limit = 0.0_f64;
@@ -201,9 +241,16 @@ pub fn parse_trae_cn(body: &Value) -> Result<Snapshot, ProviderError> {
             .and_then(as_f64)
             .unwrap_or(0.0)
             .max(0.0);
-        let product_type = base.get("product_type").and_then(Value::as_i64).unwrap_or(-1);
+        let product_type = base
+            .get("product_type")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
         let rank = trae_plan_rank(product_type);
-        if rank >= 0 && best_plan_type.map(|p| rank > trae_plan_rank(p)).unwrap_or(true) {
+        if rank >= 0
+            && best_plan_type
+                .map(|p| rank > trae_plan_rank(p))
+                .unwrap_or(true)
+        {
             best_plan_type = Some(product_type);
         }
         if raw_limit < 0.0 {
@@ -220,7 +267,10 @@ pub fn parse_trae_cn(body: &Value) -> Result<Snapshot, ProviderError> {
         }
     }
     if !saw_limit {
-        return Err(ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.browser.trae-returned-no-quota-data")));
+        return Err(ProviderError::with_detail(
+            ErrorCode::InvalidResponse,
+            text("error.browser.trae-returned-no-quota-data"),
+        ));
     }
     let plan = best_plan_type.map(trae_plan_name).unwrap_or("").to_string();
     let mut snap = new_snapshot("trae-cn", plan);
@@ -289,7 +339,12 @@ pub fn qoder_cn_script() -> String {
     )
 }
 
-fn qoder_pool(pool: &Value, key: &str, label: &str, unit_default: &str) -> Option<(String, String, f64, f64, String)> {
+fn qoder_pool(
+    pool: &Value,
+    key: &str,
+    label: &str,
+    unit_default: &str,
+) -> Option<(String, String, f64, f64, String)> {
     let object = pool.as_object()?;
     let total = object
         .get("total")
@@ -332,14 +387,24 @@ fn qoder_pool(pool: &Value, key: &str, label: &str, unit_default: &str) -> Optio
 /// `{displayMode:"qoder", qoderUsage:{userType, userQuota, addOnQuota, orgResourcePackage, expiresAt}}`，
 /// 每个额度池含 `total|cap`、`used|remaining`、`unit`。
 pub fn parse_qoder_cn(body: &Value) -> Result<Snapshot, ProviderError> {
-    let display = body.get("displayMode").and_then(Value::as_str).unwrap_or("");
+    let display = body
+        .get("displayMode")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let usage = body.get("qoderUsage").or_else(|| body.get("qoder_usage"));
     let Some(usage) = usage.filter(|v| v.is_object()) else {
         let msg = text_field(body, &["message", "msg", "code"]);
-        if msg.to_ascii_lowercase().contains("unauth") || msg.to_ascii_lowercase().contains("login") {
-            return Err(ProviderError::with_detail(ErrorCode::AuthExpired, text("error.login-expired")));
+        if msg.to_ascii_lowercase().contains("unauth") || msg.to_ascii_lowercase().contains("login")
+        {
+            return Err(ProviderError::with_detail(
+                ErrorCode::AuthExpired,
+                text("error.login-expired"),
+            ));
         }
-        return Err(ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.browser.qoder-returned-no-quota-data")));
+        return Err(ProviderError::with_detail(
+            ErrorCode::InvalidResponse,
+            text("error.browser.qoder-returned-no-quota-data"),
+        ));
     };
     let raw_type = text_field(usage, &["userType", "user_type"]);
     let plan = match raw_type.as_str() {
@@ -354,9 +419,27 @@ pub fn parse_qoder_cn(body: &Value) -> Result<Snapshot, ProviderError> {
     let expires = first_time(usage, &["expiresAt", "expires_at"]);
     let mut added = false;
     let pools = [
-        ("userQuota", "user_quota", "plan-credits", "quota.window.qoder-plan-credits", "Credits"),
-        ("addOnQuota", "add_on_quota", "addon-credits", "quota.window.qoder-addon-credits", "Add-on credits"),
-        ("orgResourcePackage", "org_resource_package", "shared-credits", "quota.window.qoder-shared-credits", "Shared credits"),
+        (
+            "userQuota",
+            "user_quota",
+            "plan-credits",
+            "quota.window.qoder-plan-credits",
+            "Credits",
+        ),
+        (
+            "addOnQuota",
+            "add_on_quota",
+            "addon-credits",
+            "quota.window.qoder-addon-credits",
+            "Add-on credits",
+        ),
+        (
+            "orgResourcePackage",
+            "org_resource_package",
+            "shared-credits",
+            "quota.window.qoder-shared-credits",
+            "Shared credits",
+        ),
     ];
     let mut zero_pool = false;
     for (camel, snake, key, label_key, fallback_label) in pools {
@@ -367,7 +450,11 @@ pub fn parse_qoder_cn(body: &Value) -> Result<Snapshot, ProviderError> {
             continue;
         }
         let label = text(label_key);
-        let label = if label == label_key { fallback_label.to_string() } else { label };
+        let label = if label == label_key {
+            fallback_label.to_string()
+        } else {
+            label
+        };
         let Some((_, name, used, total, unit)) = qoder_pool(pool, key, &label, "credits") else {
             continue;
         };
@@ -399,7 +486,10 @@ pub fn parse_qoder_cn(body: &Value) -> Result<Snapshot, ProviderError> {
         snap.status = Status::Exceeded;
     }
     if !added {
-        return Err(ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.browser.qoder-returned-no-quota-data")));
+        return Err(ProviderError::with_detail(
+            ErrorCode::InvalidResponse,
+            text("error.browser.qoder-returned-no-quota-data"),
+        ));
     }
     Ok(snap)
 }
@@ -461,7 +551,10 @@ fn contains_login_expired(value: &Value) -> bool {
             for key in ["message", "msg"] {
                 if let Some(s) = map.get(key).and_then(Value::as_str) {
                     let lower = s.to_ascii_lowercase();
-                    if lower.contains("login invalid") || s.contains("登录已过期") || s.contains("请重新登录") {
+                    if lower.contains("login invalid")
+                        || s.contains("登录已过期")
+                        || s.contains("请重新登录")
+                    {
                         return true;
                     }
                 }
@@ -586,7 +679,14 @@ fn candidate_of(object: &Value, depth: usize) -> Option<QuotaCandidate> {
             "expiration_time",
         ],
     );
-    Some(QuotaCandidate { label, used, total, unit, reset, depth })
+    Some(QuotaCandidate {
+        label,
+        used,
+        total,
+        unit,
+        reset,
+        depth,
+    })
 }
 
 fn collect_candidates(value: &Value, depth: usize, out: &mut Vec<QuotaCandidate>) -> bool {
@@ -667,7 +767,10 @@ fn doubao_plan_name(body: &Value) -> String {
 /// 豆包商业化额度接口字段随业务线变化，这里递归识别常见的 total/used/remaining 额度对象并生成窗口。
 pub fn parse_doubao(provider: &str, body: &Value) -> Result<Snapshot, ProviderError> {
     if contains_login_expired(body) {
-        return Err(ProviderError::with_detail(ErrorCode::AuthExpired, text("error.login-expired")));
+        return Err(ProviderError::with_detail(
+            ErrorCode::AuthExpired,
+            text("error.login-expired"),
+        ));
     }
     let quota_body = body.get("quota").unwrap_or(body);
     let overview = body.get("overview").unwrap_or(&Value::Null);
@@ -678,13 +781,18 @@ pub fn parse_doubao(provider: &str, body: &Value) -> Result<Snapshot, ProviderEr
         collect_candidates(overview, 0, &mut candidates);
     }
     if candidates.is_empty() {
-        return Err(ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.browser.doubao-returned-no-quota-data")));
+        return Err(ProviderError::with_detail(
+            ErrorCode::InvalidResponse,
+            text("error.browser.doubao-returned-no-quota-data"),
+        ));
     }
     // 去掉重复项（同一对象被汇总层和明细层同时识别）。
     let mut unique: Vec<QuotaCandidate> = Vec::new();
     for candidate in candidates {
         let duplicate = unique.iter().any(|u| {
-            (u.used - candidate.used).abs() < 1e-6 && (u.total - candidate.total).abs() < 1e-6 && u.label == candidate.label
+            (u.used - candidate.used).abs() < 1e-6
+                && (u.total - candidate.total).abs() < 1e-6
+                && u.label == candidate.label
         });
         if !duplicate {
             unique.push(candidate);
@@ -695,14 +803,26 @@ pub fn parse_doubao(provider: &str, body: &Value) -> Result<Snapshot, ProviderEr
 
     let plan = {
         let name = doubao_plan_name(overview);
-        if name.is_empty() { doubao_plan_name(quota_body) } else { name }
+        if name.is_empty() {
+            doubao_plan_name(quota_body)
+        } else {
+            name
+        }
     };
     let mut snap = new_snapshot(provider, plan);
     let default_label = text("quota.window.doubao-quota");
-    let default_label = if default_label == "quota.window.doubao-quota" { "AI 额度".to_string() } else { default_label };
+    let default_label = if default_label == "quota.window.doubao-quota" {
+        "AI 额度".to_string()
+    } else {
+        default_label
+    };
     for (index, candidate) in unique.iter().enumerate() {
         let label = if candidate.label.is_empty() {
-            if index == 0 { default_label.clone() } else { format!("{default_label} {}", index + 1) }
+            if index == 0 {
+                default_label.clone()
+            } else {
+                format!("{default_label} {}", index + 1)
+            }
         } else {
             candidate.label.clone()
         };
@@ -719,7 +839,15 @@ pub fn parse_doubao(provider: &str, body: &Value) -> Result<Snapshot, ProviderEr
                 minutes: 0,
             });
         } else {
-            push_window(&mut snap, key, label, candidate.used, candidate.total, &candidate.unit, candidate.reset);
+            push_window(
+                &mut snap,
+                key,
+                label,
+                candidate.used,
+                candidate.total,
+                &candidate.unit,
+                candidate.reset,
+            );
         }
     }
     Ok(snap)
@@ -843,9 +971,13 @@ mod tests {
         assert_eq!(free.status, Status::Exceeded);
         assert_eq!(free.windows[0].used_percent, 100.0);
 
-        let err = parse_qoder_cn(&json!({"code": "UNAUTHORIZED", "message": "unauthorized"})).unwrap_err();
+        let err = parse_qoder_cn(&json!({"code": "UNAUTHORIZED", "message": "unauthorized"}))
+            .unwrap_err();
         assert_eq!(err.code, ErrorCode::AuthExpired);
-        assert_eq!(parse_qoder_cn(&json!({})).unwrap_err().code, ErrorCode::InvalidResponse);
+        assert_eq!(
+            parse_qoder_cn(&json!({})).unwrap_err().code,
+            ErrorCode::InvalidResponse
+        );
     }
 
     #[test]
@@ -866,7 +998,11 @@ mod tests {
         assert_eq!(snap.windows[0].reset_at, Some(future));
         assert_eq!(snap.windows[1].detail, "150 / 200");
 
-        let err = parse_doubao("doubao", &json!({"quota": {"code": 710012001, "msg": "登录已过期"}})).unwrap_err();
+        let err = parse_doubao(
+            "doubao",
+            &json!({"quota": {"code": 710012001, "msg": "登录已过期"}}),
+        )
+        .unwrap_err();
         assert_eq!(err.code, ErrorCode::AuthExpired);
         let err = parse_doubao("doubao", &json!({"quota": {"code": 0, "data": {}}})).unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidResponse);

@@ -4,7 +4,8 @@ use crate::quota::http::get_json;
 use crate::quota::i18n::text;
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status,
+    WindowStatus,
 };
 use crate::quota::util::{now, parse_flex_time, parse_unsigned_money, percent_from_used};
 use serde_json::Value;
@@ -16,7 +17,11 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "DevPass",
     description: "provider.devpass.description",
     credential: CredentialKind::ApiKey,
-    fields: &[FieldSpec::secret("API_KEY", "API Key", "provider.devpass.keyHint")],
+    fields: &[FieldSpec::secret(
+        "API_KEY",
+        "API Key",
+        "provider.devpass.keyHint",
+    )],
     key_optional: false,
     docs_url: "https://llmgateway.io",
 };
@@ -33,15 +38,23 @@ impl Provider for DevPassProvider {
         let auth = format!("Bearer {key}");
         let url = format!(
             "{}/v1/key",
-            ctx.endpoints.base("https://api.llmgateway.io").trim_end_matches('/')
+            ctx.endpoints
+                .base("https://api.llmgateway.io")
+                .trim_end_matches('/')
         );
         let value = match get_json(&url, &[("Authorization", auth.as_str())], &[key]) {
             Ok(v) => v,
             Err(e) if e.code == ErrorCode::AuthExpired => {
-                return Err(ProviderError::with_detail(e.code, text("error.devpass.key-invalid-disabled")));
+                return Err(ProviderError::with_detail(
+                    e.code,
+                    text("error.devpass.key-invalid-disabled"),
+                ));
             }
             Err(e) if e.code == ErrorCode::PermissionDenied => {
-                return Err(ProviderError::with_detail(e.code, text("error.devpass.requires-regular-gateway-api-key")));
+                return Err(ProviderError::with_detail(
+                    e.code,
+                    text("error.devpass.requires-regular-gateway-api-key"),
+                ));
             }
             Err(e) => return Err(e),
         };
@@ -87,7 +100,12 @@ fn plan_label(plan: &str) -> &'static str {
 
 pub fn parse_devpass(value: &Value) -> Result<Snapshot, ProviderError> {
     let data = value.get("data").cloned().unwrap_or(Value::Null);
-    let plan = data.get("devPlan").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    let plan = data
+        .get("devPlan")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
     if !matches!(plan.as_str(), "none" | "lite" | "pro" | "max") {
         return Err(ProviderError::with_detail(
             ErrorCode::InvalidResponse,
@@ -96,7 +114,11 @@ pub fn parse_devpass(value: &Value) -> Result<Snapshot, ProviderError> {
     }
     let usage = required_money(&data, "usage")?;
     let limit_present = data.get("limit").map(|v| !v.is_null()).unwrap_or(false);
-    let key_limit = if limit_present { required_money(&data, "limit")? } else { 0.0 };
+    let key_limit = if limit_present {
+        required_money(&data, "limit")?
+    } else {
+        0.0
+    };
     let mut snap = Snapshot {
         provider: "devpass".into(),
         plan: plan_label(&plan).into(),
@@ -225,7 +247,8 @@ mod tests {
         assert_eq!(bad.code, ErrorCode::InvalidResponse);
         let missing = parse_devpass(&json!({"data": {"devPlan": "none"}})).unwrap_err();
         assert!(missing.detail.contains("usage"));
-        let unknown = parse_devpass(&json!({"data": {"usage": "1", "devPlan": "enterprise"}})).unwrap_err();
+        let unknown =
+            parse_devpass(&json!({"data": {"usage": "1", "devPlan": "enterprise"}})).unwrap_err();
         assert_eq!(unknown.code, ErrorCode::InvalidResponse);
         let limited = parse_devpass(&json!({"data": {"usage": "1", "devPlan": "lite", "devPlanCreditsUsed": "1", "devPlanCreditsLimit": "0", "devPlanCreditsRemaining": "0", "devPlanPremiumCreditsUsed": "0", "devPlanPremiumWeeklyLimit": "0"}})).unwrap_err();
         assert_eq!(limited.code, ErrorCode::InvalidResponse);

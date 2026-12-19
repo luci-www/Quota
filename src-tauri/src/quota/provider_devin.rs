@@ -4,7 +4,8 @@ use crate::quota::http::{expect_json, post_json_raw};
 use crate::quota::i18n::text;
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status,
+    WindowStatus,
 };
 use crate::quota::util::{as_f64, clamp_percent, now};
 use serde_json::{json, Value};
@@ -16,7 +17,11 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "Devin / Windsurf",
     description: "provider.devin.description",
     credential: CredentialKind::ApiKey,
-    fields: &[FieldSpec::secret("API_KEY", "Devin API Key", "provider.devin.keyHint")],
+    fields: &[FieldSpec::secret(
+        "API_KEY",
+        "Devin API Key",
+        "provider.devin.keyHint",
+    )],
     key_optional: false,
     docs_url: "https://github.com/deviffyy/OpenQuota",
 };
@@ -32,7 +37,9 @@ impl Provider for DevinProvider {
         let key = ctx.field("API_KEY");
         let url = format!(
             "{}/exa.seat_management_pb.SeatManagementService/GetUserStatus",
-            ctx.endpoints.base("https://server.codeium.com").trim_end_matches('/')
+            ctx.endpoints
+                .base("https://server.codeium.com")
+                .trim_end_matches('/')
         );
         let body = json!({"metadata": {
             "apiKey": key, "ideName": "devin", "ideVersion": "1.108.2",
@@ -40,7 +47,10 @@ impl Provider for DevinProvider {
         }});
         let resp = post_json_raw(
             &url,
-            &[("Content-Type", "application/json"), ("Connect-Protocol-Version", "1")],
+            &[
+                ("Content-Type", "application/json"),
+                ("Connect-Protocol-Version", "1"),
+            ],
             &body,
             ctx.timeout,
         )?;
@@ -60,8 +70,15 @@ pub fn parse_devin(value: &Value) -> Result<Snapshot, ProviderError> {
         .cloned()
         .unwrap_or(Value::Null);
     let plan_info = plan.get("planInfo").cloned().unwrap_or(Value::Null);
-    let plan_name = plan_info.get("planName").and_then(Value::as_str).unwrap_or_default().to_string();
-    let hide_daily = plan_info.get("hideDailyQuota").and_then(Value::as_bool).unwrap_or(false);
+    let plan_name = plan_info
+        .get("planName")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let hide_daily = plan_info
+        .get("hideDailyQuota")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let mut snap = Snapshot {
         provider: "devin".into(),
         plan: plan_name,
@@ -74,14 +91,24 @@ pub fn parse_devin(value: &Value) -> Result<Snapshot, ProviderError> {
     let daily_reset = devin_number(plan.get("dailyQuotaResetAtUnix"));
     let weekly_reset = devin_number(plan.get("weeklyQuotaResetAtUnix"));
 
-    let mut add = |snap: &mut Snapshot, key: &str, label: String, remaining: Option<&Value>, reset: Option<f64>| {
+    let add = |snap: &mut Snapshot,
+               key: &str,
+               label: String,
+               remaining: Option<&Value>,
+               reset: Option<f64>| {
         let Some(remaining) = devin_number(remaining) else {
             return;
         };
         let percent = clamp_percent(100.0 - remaining);
         let status = WindowStatus::normalize(false, percent);
-        if status == WindowStatus::Exceeded || (status == WindowStatus::Warning && snap.status == Status::Ok) {
-            snap.status = if status == WindowStatus::Exceeded { Status::Exceeded } else { Status::Warning };
+        if status == WindowStatus::Exceeded
+            || (status == WindowStatus::Warning && snap.status == Status::Ok)
+        {
+            snap.status = if status == WindowStatus::Exceeded {
+                Status::Exceeded
+            } else {
+                Status::Warning
+            };
         }
         snap.windows.push(QuotaWindow {
             key: key.into(),
@@ -94,9 +121,18 @@ pub fn parse_devin(value: &Value) -> Result<Snapshot, ProviderError> {
         });
     };
     if !hide_daily {
-        add(&mut snap, "daily", text("quota.window.daily"), daily_remaining.as_ref(), daily_reset);
+        add(
+            &mut snap,
+            "daily",
+            text("quota.window.daily"),
+            daily_remaining.as_ref(),
+            daily_reset,
+        );
     }
-    let weekly_present = weekly_remaining.as_ref().map(|v| !v.is_null()).unwrap_or(false);
+    let weekly_present = weekly_remaining
+        .as_ref()
+        .map(|v| !v.is_null())
+        .unwrap_or(false);
     if weekly_present {
         add(
             &mut snap,
@@ -175,7 +211,8 @@ mod tests {
         assert_eq!(snap.windows[0].reset_at, Some(1_767_312_000));
         assert_eq!(snap.status, Status::Warning);
 
-        let err = parse_devin(&json!({"userStatus": {"planStatus": {"planInfo": {}}}})).unwrap_err();
+        let err =
+            parse_devin(&json!({"userStatus": {"planStatus": {"planInfo": {}}}})).unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidResponse);
     }
 }

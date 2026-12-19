@@ -4,7 +4,7 @@ use crate::quota::http::get_json;
 use crate::quota::i18n::{text, text_args, tr_args};
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status, WindowStatus,
+    CredentialKind, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status, WindowStatus,
 };
 use crate::quota::util::{clamp_percent, fmt_flex_time, now, parse_flex_time};
 use serde_json::Value;
@@ -55,7 +55,11 @@ impl Provider for CommandCodeProvider {
     fn query(&self, ctx: &QueryContext<'_>) -> Result<Snapshot, ProviderError> {
         ctx.require(&INFO)?;
         let key = ctx.field("API_KEY");
-        let base = ctx.endpoints.base("https://api.commandcode.ai").trim_end_matches('/').to_string();
+        let base = ctx
+            .endpoints
+            .base("https://api.commandcode.ai")
+            .trim_end_matches('/')
+            .to_string();
         let auth = format!("Bearer {key}");
         let headers = [
             ("Authorization", auth.as_str()),
@@ -75,10 +79,18 @@ impl Provider for CommandCodeProvider {
         } else {
             format!("?orgId={org_id}")
         };
-        let credits = get_json(&format!("{base}/alpha/billing/credits{org_query}"), &headers, &[key])
-            .map_err(|e| wrap(e, "error.commandcode.failed-to-get-quota-information"))?;
-        let subs = get_json(&format!("{base}/alpha/billing/subscriptions{org_query}"), &headers, &[key])
-            .map_err(|e| wrap(e, "error.commandcode.failed-to-get-plan-information"))?;
+        let credits = get_json(
+            &format!("{base}/alpha/billing/credits{org_query}"),
+            &headers,
+            &[key],
+        )
+        .map_err(|e| wrap(e, "error.commandcode.failed-to-get-quota-information"))?;
+        let subs = get_json(
+            &format!("{base}/alpha/billing/subscriptions{org_query}"),
+            &headers,
+            &[key],
+        )
+        .map_err(|e| wrap(e, "error.commandcode.failed-to-get-plan-information"))?;
         let period_start = subs
             .get("data")
             .and_then(|d| d.get("currentPeriodStart"))
@@ -108,25 +120,55 @@ fn wrap(error: ProviderError, key: &str) -> ProviderError {
     ProviderError::with_detail(error.code, text(key))
 }
 
-pub fn parse_commandcode(whoami: &Value, credits: &Value, subs: &Value, summary: &Value) -> Result<Snapshot, ProviderError> {
+pub fn parse_commandcode(
+    whoami: &Value,
+    credits: &Value,
+    subs: &Value,
+    summary: &Value,
+) -> Result<Snapshot, ProviderError> {
     let mut snap = Snapshot {
         provider: "commandcode".into(),
         updated_at: now(),
         ..Default::default()
     };
     if let Some(user) = whoami.get("user").filter(|u| !u.is_null()) {
-        let user_name = user.get("userName").and_then(Value::as_str).unwrap_or_default().trim();
-        let name = user.get("name").and_then(Value::as_str).unwrap_or_default().trim();
-        let email = user.get("email").and_then(Value::as_str).unwrap_or_default().trim();
-        let mut account_name = if user_name.is_empty() { name } else { user_name }.to_string();
+        let user_name = user
+            .get("userName")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        let name = user
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        let email = user
+            .get("email")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        let mut account_name = if user_name.is_empty() {
+            name
+        } else {
+            user_name
+        }
+        .to_string();
         if !email.is_empty() {
             account_name = format!("{account_name} <{email}>");
         }
         snap.account_name = account_name;
     }
     if let Some(org) = whoami.get("org").filter(|o| !o.is_null()) {
-        let login = org.get("login").and_then(Value::as_str).unwrap_or_default().trim();
-        let name = org.get("name").and_then(Value::as_str).unwrap_or_default().trim();
+        let login = org
+            .get("login")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        let name = org
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
         let org_name = if login.is_empty() { name } else { login };
         snap.account_name = text_args("quota.summary.organization", &[org_name.to_string()]);
     }
@@ -137,15 +179,28 @@ pub fn parse_commandcode(whoami: &Value, credits: &Value, subs: &Value, summary:
     let purchased = c("purchasedCredits");
     let free = c("freeCredits");
     let sub_data = subs.get("data").filter(|d| !d.is_null());
-    let mut plan_id = c_obj.get("planId").and_then(Value::as_str).unwrap_or_default().to_string();
+    let mut plan_id = c_obj
+        .get("planId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     let mut period_end = String::new();
     if let Some(data) = sub_data {
-        let sub_plan = data.get("planId").and_then(Value::as_str).unwrap_or_default();
+        let sub_plan = data
+            .get("planId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if !sub_plan.is_empty() {
             plan_id = sub_plan.to_string();
         }
-        let start = data.get("currentPeriodStart").and_then(Value::as_str).unwrap_or_default();
-        let end = data.get("currentPeriodEnd").and_then(Value::as_str).unwrap_or_default();
+        let start = data
+            .get("currentPeriodStart")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let end = data
+            .get("currentPeriodEnd")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if !start.is_empty() && !end.is_empty() {
             snap.summary = text_args(
                 "quota.summary.billing-period",
@@ -173,8 +228,15 @@ pub fn parse_commandcode(whoami: &Value, credits: &Value, subs: &Value, summary:
         };
         let used = win.get("used").and_then(Value::as_f64).unwrap_or(0.0);
         let cap = win.get("cap").and_then(Value::as_f64).unwrap_or(0.0);
-        let exceeded = win.get("exceeded").and_then(Value::as_bool).unwrap_or(false);
-        let percent = if cap > 0.0 { clamp_percent(used / cap * 100.0) } else { 0.0 };
+        let exceeded = win
+            .get("exceeded")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let percent = if cap > 0.0 {
+            clamp_percent(used / cap * 100.0)
+        } else {
+            0.0
+        };
         let status = if exceeded {
             WindowStatus::Exceeded
         } else {
@@ -193,16 +255,24 @@ pub fn parse_commandcode(whoami: &Value, credits: &Value, subs: &Value, summary:
     }
 
     let available = monthly_credits + purchased + free;
-    let has_monthly_allowance =
-        plan_monthly > 0.0 || (monthly_credits > 0.0 && plan_name != "Provider" && plan_name != "Enterprise");
+    let has_monthly_allowance = plan_monthly > 0.0
+        || (monthly_credits > 0.0 && plan_name != "Provider" && plan_name != "Enterprise");
     let total_monthly_credits = summary.get("totalMonthlyCredits").and_then(Value::as_f64);
-    let period_basis = summary.get("periodBasis").and_then(Value::as_str).unwrap_or_default();
-    if has_monthly_allowance && total_monthly_credits.is_some() && period_basis == "billing-period" {
+    let period_basis = summary
+        .get("periodBasis")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if has_monthly_allowance && total_monthly_credits.is_some() && period_basis == "billing-period"
+    {
         let used = total_monthly_credits.unwrap_or(0.0);
         let monthly_total = used + monthly_credits;
         if monthly_total > 0.0 {
             let percent = clamp_percent(used / monthly_total * 100.0);
-            let reset_at = if period_end.is_empty() { None } else { parse_flex_time(&period_end) };
+            let reset_at = if period_end.is_empty() {
+                None
+            } else {
+                parse_flex_time(&period_end)
+            };
             snap.windows.push(QuotaWindow {
                 key: "monthly".into(),
                 label: text("quota.window.monthly"),
@@ -217,7 +287,11 @@ pub fn parse_commandcode(whoami: &Value, credits: &Value, subs: &Value, summary:
             label: text("quota.field.current-monthly-allowance"),
             value: tr_args(
                 "quota.summary.remaining-total-used",
-                &[format!("{monthly_credits:.2}"), format!("{monthly_total:.2}"), format!("{used:.2}")],
+                &[
+                    format!("{monthly_credits:.2}"),
+                    format!("{monthly_total:.2}"),
+                    format!("{used:.2}"),
+                ],
             ),
             muted: false,
         });
@@ -282,9 +356,15 @@ pub fn parse_commandcode(whoami: &Value, credits: &Value, subs: &Value, summary:
     });
 
     snap.summary = if snap.summary.is_empty() {
-        tr_args("quota.summary.total-available-value", &[format!("{available:.2}")])
+        tr_args(
+            "quota.summary.total-available-value",
+            &[format!("{available:.2}")],
+        )
     } else {
-        tr_args("quota.summary.total-available", &[snap.summary.clone(), format!("{available:.2}")])
+        tr_args(
+            "quota.summary.total-available",
+            &[snap.summary.clone(), format!("{available:.2}")],
+        )
     };
     let mut status = Status::Ok;
     for window in &snap.windows {
@@ -312,8 +392,14 @@ mod tests {
 
     #[test]
     fn plan_lookup_table() {
-        assert_eq!(lookup_plan("individual_goat").map(|p| p.2), Some("GOAT".into()));
-        assert_eq!(lookup_plan("individual-unknown").map(|p| (p.0, p.1)), Some(("", 0.0)));
+        assert_eq!(
+            lookup_plan("individual_goat").map(|p| p.2),
+            Some("GOAT".into())
+        );
+        assert_eq!(
+            lookup_plan("individual-unknown").map(|p| (p.0, p.1)),
+            Some(("", 0.0))
+        );
         assert!(lookup_plan("").is_none());
     }
 
@@ -337,12 +423,26 @@ mod tests {
         assert_eq!(snap.windows[0].detail, "$4.00 / $20.00");
         assert_eq!(snap.windows[1].status, WindowStatus::Exceeded);
         assert_eq!(snap.windows[2].key, "monthly");
-        assert!((snap.windows[2].used_percent - 20.0).abs() < 1e-9, "12.5 / 62.5 = 20%");
-        assert_eq!(snap.balances.iter().find(|b| b.label == "可用合计").unwrap().value, "$65.00");
+        assert!(
+            (snap.windows[2].used_percent - 20.0).abs() < 1e-9,
+            "12.5 / 62.5 = 20%"
+        );
+        assert_eq!(
+            snap.balances
+                .iter()
+                .find(|b| b.label == "可用合计")
+                .unwrap()
+                .value,
+            "$65.00"
+        );
         assert_eq!(snap.stats[0].value, "10（成功 9 / 失败 1）");
         assert_eq!(snap.stats[1].value, "90%");
         assert_eq!(snap.stats[2].value, "$1.2345");
-        assert!(snap.summary.contains("可用合计 $65.00"), "summary = {}", snap.summary);
+        assert!(
+            snap.summary.contains("可用合计 $65.00"),
+            "summary = {}",
+            snap.summary
+        );
         assert_eq!(snap.status, Status::Exceeded);
 
         // 无组织、Provider 套餐（无月度额度）：不出现 monthly 窗口，余额 <= 0 不标 exceeded。

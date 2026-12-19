@@ -10,7 +10,8 @@ use crate::quota::i18n::text_args;
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::redact::redact_detail;
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status,
+    WindowStatus,
 };
 use crate::quota::util::{clamp_percent, format_f64, now, parse_flex_time, percent_from_used};
 use serde::{Deserialize, Serialize};
@@ -23,7 +24,12 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "Custom API",
     description: "provider.custom.description",
     credential: CredentialKind::Custom,
-    fields: &[FieldSpec::secret("CONFIG", "provider.custom.keyLabel", "provider.custom.keyHint").multiline()],
+    fields: &[FieldSpec::secret(
+        "CONFIG",
+        "provider.custom.keyLabel",
+        "provider.custom.keyHint",
+    )
+    .multiline()],
     key_optional: false,
     docs_url: "",
 };
@@ -90,16 +96,29 @@ pub struct CustomConfig {
 pub fn parse_config(raw: &str) -> Result<CustomConfig, ProviderError> {
     let raw = raw.trim();
     if raw.is_empty() {
-        return Err(ProviderError::with_detail(ErrorCode::NotConfigured, crate::quota::i18n::text("error.custom.config-empty")));
+        return Err(ProviderError::with_detail(
+            ErrorCode::NotConfigured,
+            crate::quota::i18n::text("error.custom.config-empty"),
+        ));
     }
     if !raw.starts_with('{') {
-        return Err(ProviderError::with_detail(ErrorCode::NotConfigured, crate::quota::i18n::text("error.custom.config-not-json")));
+        return Err(ProviderError::with_detail(
+            ErrorCode::NotConfigured,
+            crate::quota::i18n::text("error.custom.config-not-json"),
+        ));
     }
-    let mut cfg: CustomConfig = serde_json::from_str(raw)
-        .map_err(|_| ProviderError::with_detail(ErrorCode::NotConfigured, crate::quota::i18n::text("error.custom.config-parse-failed")))?;
+    let mut cfg: CustomConfig = serde_json::from_str(raw).map_err(|_| {
+        ProviderError::with_detail(
+            ErrorCode::NotConfigured,
+            crate::quota::i18n::text("error.custom.config-parse-failed"),
+        )
+    })?;
     cfg.url = cfg.url.trim().to_string();
     if cfg.url.is_empty() {
-        return Err(ProviderError::with_detail(ErrorCode::NotConfigured, crate::quota::i18n::text("error.custom.need-url")));
+        return Err(ProviderError::with_detail(
+            ErrorCode::NotConfigured,
+            crate::quota::i18n::text("error.custom.need-url"),
+        ));
     }
     if !cfg.url.starts_with("http://") && !cfg.url.starts_with("https://") {
         cfg.url = format!("https://{}", cfg.url);
@@ -126,7 +145,10 @@ pub fn parse_config(raw: &str) -> Result<CustomConfig, ProviderError> {
         }
     }
     if cfg.auth != "none" && cfg.token.trim().is_empty() {
-        return Err(ProviderError::with_detail(ErrorCode::NotConfigured, crate::quota::i18n::text("error.custom.need-token")));
+        return Err(ProviderError::with_detail(
+            ErrorCode::NotConfigured,
+            crate::quota::i18n::text("error.custom.need-token"),
+        ));
     }
     if cfg.auth == "query" && cfg.query_key.trim().is_empty() {
         cfg.query_key = "key".into();
@@ -184,7 +206,10 @@ pub fn custom_number(value: &Value) -> Option<f64> {
         Value::Number(n) => n.as_f64().filter(|v| v.is_finite()),
         Value::String(s) => {
             let s = s.trim();
-            let s = s.strip_prefix('$').or_else(|| s.strip_prefix('€')).unwrap_or(s);
+            let s = s
+                .strip_prefix('$')
+                .or_else(|| s.strip_prefix('€'))
+                .unwrap_or(s);
             s.trim().parse::<f64>().ok().filter(|v| v.is_finite())
         }
         _ => None,
@@ -231,7 +256,10 @@ fn redact_target(detail: String, target: &str, token: &str) -> String {
     out
 }
 
-pub fn parse_custom_response(cfg: &CustomConfig, payload: &Value) -> Result<Snapshot, ProviderError> {
+pub fn parse_custom_response(
+    cfg: &CustomConfig,
+    payload: &Value,
+) -> Result<Snapshot, ProviderError> {
     let mut snap = Snapshot {
         provider: "custom".into(),
         plan: cfg.plan.trim().to_string(),
@@ -240,13 +268,35 @@ pub fn parse_custom_response(cfg: &CustomConfig, payload: &Value) -> Result<Snap
         ..Default::default()
     };
     for entry in &cfg.balances {
-        let value = resolve_path(payload, &entry.path).ok_or_else(|| entry_error("error.custom.path-not-found-balance", &entry.path, &entry.label))?;
-        let mut num = custom_number(&value).ok_or_else(|| entry_error("error.custom.path-not-number-balance", &entry.path, &entry.label))?;
+        let value = resolve_path(payload, &entry.path).ok_or_else(|| {
+            entry_error(
+                "error.custom.path-not-found-balance",
+                &entry.path,
+                &entry.label,
+            )
+        })?;
+        let mut num = custom_number(&value).ok_or_else(|| {
+            entry_error(
+                "error.custom.path-not-number-balance",
+                &entry.path,
+                &entry.label,
+            )
+        })?;
         if !entry.subtract_path.is_empty() {
-            let sub_value = resolve_path(payload, &entry.subtract_path)
-                .ok_or_else(|| entry_error("error.custom.path-not-found-balance", &entry.subtract_path, &entry.label))?;
-            let sub = custom_number(&sub_value)
-                .ok_or_else(|| entry_error("error.custom.path-not-number-balance", &entry.subtract_path, &entry.label))?;
+            let sub_value = resolve_path(payload, &entry.subtract_path).ok_or_else(|| {
+                entry_error(
+                    "error.custom.path-not-found-balance",
+                    &entry.subtract_path,
+                    &entry.label,
+                )
+            })?;
+            let sub = custom_number(&sub_value).ok_or_else(|| {
+                entry_error(
+                    "error.custom.path-not-number-balance",
+                    &entry.subtract_path,
+                    &entry.label,
+                )
+            })?;
             num -= sub;
         }
         snap.balances.push(Stat {
@@ -256,7 +306,13 @@ pub fn parse_custom_response(cfg: &CustomConfig, payload: &Value) -> Result<Snap
         });
     }
     for entry in &cfg.stats {
-        let value = resolve_path(payload, &entry.path).ok_or_else(|| entry_error("error.custom.path-not-found-stats", &entry.path, &entry.label))?;
+        let value = resolve_path(payload, &entry.path).ok_or_else(|| {
+            entry_error(
+                "error.custom.path-not-found-stats",
+                &entry.path,
+                &entry.label,
+            )
+        })?;
         if let Some(num) = custom_number(&value) {
             snap.stats.push(Stat {
                 label: entry.label.trim().to_string(),
@@ -270,15 +326,39 @@ pub fn parse_custom_response(cfg: &CustomConfig, payload: &Value) -> Result<Snap
                 muted: false,
             });
         } else {
-            return Err(entry_error("error.custom.bad-value-type-stats", &entry.path, &entry.label));
+            return Err(entry_error(
+                "error.custom.bad-value-type-stats",
+                &entry.path,
+                &entry.label,
+            ));
         }
     }
     let mut max_percent = 0.0_f64;
     for (i, w) in cfg.windows.iter().enumerate() {
-        let used_v = resolve_path(payload, &w.used_path).ok_or_else(|| entry_error("error.custom.path-not-found-window", &w.used_path, &w.label))?;
-        let limit_v = resolve_path(payload, &w.limit_path).ok_or_else(|| entry_error("error.custom.path-not-found-window", &w.limit_path, &w.label))?;
-        let used = custom_number(&used_v).ok_or_else(|| entry_error("error.custom.path-not-number-window", &w.used_path, &w.label))?;
-        let limit = custom_number(&limit_v).ok_or_else(|| entry_error("error.custom.path-not-number-window", &w.limit_path, &w.label))?;
+        let used_v = resolve_path(payload, &w.used_path).ok_or_else(|| {
+            entry_error("error.custom.path-not-found-window", &w.used_path, &w.label)
+        })?;
+        let limit_v = resolve_path(payload, &w.limit_path).ok_or_else(|| {
+            entry_error(
+                "error.custom.path-not-found-window",
+                &w.limit_path,
+                &w.label,
+            )
+        })?;
+        let used = custom_number(&used_v).ok_or_else(|| {
+            entry_error(
+                "error.custom.path-not-number-window",
+                &w.used_path,
+                &w.label,
+            )
+        })?;
+        let limit = custom_number(&limit_v).ok_or_else(|| {
+            entry_error(
+                "error.custom.path-not-number-window",
+                &w.limit_path,
+                &w.label,
+            )
+        })?;
         let mut window = QuotaWindow {
             key: format!("custom-{}", i + 1),
             label: w.label.trim().to_string(),
@@ -337,18 +417,31 @@ impl Provider for CustomProvider {
             "token" => headers.push(("Authorization".into(), cfg.token.clone())),
             "query" => {
                 let sep = if target.contains('?') { '&' } else { '?' };
-                target = format!("{target}{sep}{}={}", url_encode(&cfg.query_key), url_encode(&cfg.token));
+                target = format!(
+                    "{target}{sep}{}={}",
+                    url_encode(&cfg.query_key),
+                    url_encode(&cfg.token)
+                );
             }
             _ => {}
         }
-        let header_refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        let secrets: Vec<&str> = if cfg.token.is_empty() { vec![] } else { vec![cfg.token.as_str()] };
+        let header_refs: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let secrets: Vec<&str> = if cfg.token.is_empty() {
+            vec![]
+        } else {
+            vec![cfg.token.as_str()]
+        };
         let response = if cfg.method == "POST" {
             post_json_raw(&target, &header_refs, &Value::Null, ctx.timeout)
         } else {
             get_raw(&target, &header_refs, ctx.timeout)
         }
-        .map_err(|e| ProviderError::with_detail(e.code, redact_target(e.detail, &target, &cfg.token)))?;
+        .map_err(|e| {
+            ProviderError::with_detail(e.code, redact_target(e.detail, &target, &cfg.token))
+        })?;
         if !response.is_success() {
             let mut error = response.error(&secrets);
             error.detail = redact_target(error.detail, &target, &cfg.token);
@@ -364,7 +457,9 @@ fn url_encode(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for b in raw.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             b' ' => out.push('+'),
             other => out.push_str(&format!("%{other:02X}")),
         }
@@ -386,21 +481,46 @@ mod tests {
 
     #[test]
     fn config_validation_table() {
-        assert_eq!(parse_config("").unwrap_err().detail, crate::quota::i18n::text("error.custom.config-empty"));
-        assert_eq!(parse_config("[1]").unwrap_err().detail, crate::quota::i18n::text("error.custom.config-not-json"));
+        assert_eq!(
+            parse_config("").unwrap_err().detail,
+            crate::quota::i18n::text("error.custom.config-empty")
+        );
+        assert_eq!(
+            parse_config("[1]").unwrap_err().detail,
+            crate::quota::i18n::text("error.custom.config-not-json")
+        );
         assert!(parse_config("{bad").unwrap_err().detail.contains("解析"));
-        assert_eq!(parse_config("{}").unwrap_err().detail, crate::quota::i18n::text("error.custom.need-url"));
+        assert_eq!(
+            parse_config("{}").unwrap_err().detail,
+            crate::quota::i18n::text("error.custom.need-url")
+        );
         let cfg = parse_config(r#"{"url":"api.example.com/v1/credits/","auth":"none"}"#).unwrap();
         assert_eq!(cfg.url, "https://api.example.com/v1/credits");
         assert_eq!(cfg.method, "GET");
         assert_eq!(cfg.currency, "$");
         assert_eq!(cfg.unit_divisor, 1.0);
-        let cfg = parse_config(r#"{"url":"https://x","auth":"query","token":"t","query_key":"","unit_divisor":-1}"#).unwrap();
+        let cfg = parse_config(
+            r#"{"url":"https://x","auth":"query","token":"t","query_key":"","unit_divisor":-1}"#,
+        )
+        .unwrap();
         assert_eq!(cfg.query_key, "key");
         assert_eq!(cfg.unit_divisor, 1.0);
-        assert!(parse_config(r#"{"url":"https://x","auth":"none","method":"PUT"}"#).unwrap_err().detail.contains("PUT"));
-        assert!(parse_config(r#"{"url":"https://x","auth":"weird","token":"t"}"#).unwrap_err().detail.contains("weird"));
-        assert_eq!(parse_config(r#"{"url":"https://x"}"#).unwrap_err().detail, crate::quota::i18n::text("error.custom.need-token"));
+        assert!(
+            parse_config(r#"{"url":"https://x","auth":"none","method":"PUT"}"#)
+                .unwrap_err()
+                .detail
+                .contains("PUT")
+        );
+        assert!(
+            parse_config(r#"{"url":"https://x","auth":"weird","token":"t"}"#)
+                .unwrap_err()
+                .detail
+                .contains("weird")
+        );
+        assert_eq!(
+            parse_config(r#"{"url":"https://x"}"#).unwrap_err().detail,
+            crate::quota::i18n::text("error.custom.need-token")
+        );
     }
 
     #[test]
@@ -451,7 +571,10 @@ mod tests {
 
     #[test]
     fn query_auth_appends_key_and_redacts_token_on_error() {
-        let server = MockServer::start(vec![("/v1/credits", MockResponse::with_status(401, r#"{"error":"bad key secret-tok"}"#))]);
+        let server = MockServer::start(vec![(
+            "/v1/credits",
+            MockResponse::with_status(401, r#"{"error":"bad key secret-tok"}"#),
+        )]);
         let account = Account::default();
         let mut fields = Fields::new();
         fields.insert(
@@ -462,7 +585,11 @@ mod tests {
         let ctx = QueryContext::simple(&account, &fields, &endpoints);
         let err = CUSTOM.query(&ctx).unwrap_err();
         assert_eq!(err.code, ErrorCode::AuthExpired);
-        assert!(!err.detail.contains("secret-tok"), "token leaked: {}", err.detail);
+        assert!(
+            !err.detail.contains("secret-tok"),
+            "token leaked: {}",
+            err.detail
+        );
         assert!(server.requests()[0].path.contains("key=secret-tok"));
     }
 }

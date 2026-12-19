@@ -20,12 +20,7 @@ async function launch(page: Page) {
       sync_accent: true,
       minute_interval: 5,
       minute_chart: 'bar',
-      ring_width: 58,
-      ring_follow_theme: true,
-      ring_color: '#2F72E8',
       threshold: 10,
-      pets: [],
-      pet_show_ball: true,
       multi: false,
       pricing: {
         enabled: false,
@@ -37,13 +32,9 @@ async function launch(page: Page) {
         holidays: '',
       },
       interval: 60,
-      size: 88,
-      floating: 'ball',
       roots: { codex: 'C:/example' },
       alerts: false,
       quiet: false,
-      edge_hide: true,
-      auto_collapse: true,
       panel_locked: false,
     }
     const accounts = ['codex', 'claude', 'cursor', 'antigravity', 'deepseek'].map((id) => ({
@@ -69,37 +60,6 @@ async function launch(page: Page) {
       ] },
     ]
     Object.assign(prefs, JSON.parse(sessionStorage.getItem('saved-prefs') || '{}'))
-    const customFrame = (color: string, marker = '') =>
-      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="180" viewBox="0 0 160 180">${marker}<rect x="48" y="30" width="64" height="140" rx="24" fill="${color}"/><circle cx="66" cy="62" r="6" fill="#fff"/><circle cx="94" cy="62" r="6" fill="#fff"/></svg>`,
-      )}`
-    const customFrameA = customFrame('#1f2937', '<!--frame-a-->')
-    const customFrameB = customFrame('#4f7cff', '<!--frame-b-->')
-    const customPets = [
-      {
-        id: 'pet-gugu',
-        role: 'dyber:pet-gugu',
-        name: '咕咕嘎嘎',
-        author: '氧化钙你五月',
-        intro: '宅家企鹅形态',
-        preview: customFrameA,
-        frames: 3,
-      },
-    ]
-    const customPetDetail = {
-      id: 'pet-gugu',
-      name: '咕咕嘎嘎',
-      author: '氧化钙你五月',
-      intro: '宅家企鹅形态',
-      preview: customFrameA,
-      canvas_w: 160,
-      canvas_h: 180,
-      actions: {
-        default: { frames: [customFrameA, customFrameB], interval_ms: 60 },
-        patpat: { frames: [customFrameB], interval_ms: 80 },
-        drag: { frames: [customFrameA], interval_ms: 60 },
-      },
-    }
     const config = { prefs, accounts }
     const snapshots = Object.fromEntries(
       accounts.map((a, i) => [
@@ -140,12 +100,7 @@ async function launch(page: Page) {
     const emit = (event: string, payload: unknown) =>
       (handlers[event] || []).forEach((id) => callbacks[id]({ event, payload }))
     window.addEventListener('fixture-notice', (e) => emit('notice-account', (e as CustomEvent).detail))
-    window.addEventListener('fixture-hover', (e) => emit('ring-target', (e as CustomEvent).detail))
     window.addEventListener('fixture-reading', (e) => emit('reading', (e as CustomEvent).detail))
-    window.addEventListener('fixture-style', (e) => {
-      prefs.floating = (e as CustomEvent).detail
-      emit('configuration', structuredClone(config))
-    })
     localStorage.setItem('quota.window.panel', '[0,0]')
     const area = { position: { x: 0, y: 0 }, size: { width: 1920, height: 1032 } }
     const monitor = { ...area, workArea: area, scaleFactor: 1 }
@@ -268,14 +223,8 @@ async function launch(page: Page) {
       __TAURI_INTERNALS__: {
         metadata: {
           currentWindow: {
-            label:
-              location.hash.startsWith('#pet')
-                ? location.hash.slice(1) || 'pet-0'
-                : location.hash === '#floating'
-                  ? 'floating'
-                  : location.hash === '#ring-details'
-                    ? 'ring-details'
-                    : 'main',
+            label: 'main',
+
           },
           currentWebview: { label: 'main' },
         },
@@ -287,8 +236,8 @@ async function launch(page: Page) {
         async invoke(cmd: string, args: any) {
           switch (cmd) {
             case 'plugin:event|emit_to':
-              if (args.event === 'ring-ready') Object.assign(window, { ringReady: true })
               return
+
             case 'test_connection':
               Object.assign(window, { connectionSource: args.fields.ANTIGRAVITY_SOURCE })
               return
@@ -419,22 +368,8 @@ async function launch(page: Page) {
               return
             case 'data_location':
               return { current: 'C:/example/data', error: '' }
-            case 'pet_state':
-              return { roles: ['bean', 'cat', 'whale'], version: '0.0.5', active: false }
-            case 'pet_ready':
-              ;(window as any).petReady = args.slot
-              return
-            case 'custom_pets':
-              return structuredClone(customPets)
-            case 'custom_pet':
-              return structuredClone(customPetDetail)
-            case 'import_custom_pet':
-              Object.assign(window, { importedPet: args.path })
-              return structuredClone(customPets[0])
-            case 'remove_custom_pet':
-              return
             case 'plugin:dialog|open':
-              return 'D:/BaiduNetdiskDownload/咕咕嘎嘎'
+              return 'C:/example/data'
             case 'plugin:window|scale_factor':
               return 1
             case 'plugin:window|show':

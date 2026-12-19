@@ -1,4 +1,4 @@
-//! 主程序和桌宠分别按 GitHub tag 查找发布物。下载地址和校验值仅由后端解析。
+//! 主程序按 GitHub tag 查找发布物。下载地址和校验值仅由后端解析。
 use crate::settings::Shared;
 use reqwest::{blocking::Client, redirect::Policy};
 use semver::Version;
@@ -17,10 +17,11 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, State};
 
-// 新仓库尚未建立：通过编译期环境变量 QUOTA_RELEASE_REPO="owner/name" 注入；未配置时更新/桌宠在线下载返回明确提示。
-const REPO: &str = match option_env!("QUOTA_RELEASE_REPO") { Some(repo) => repo, None => "" };
-const API: &str = "";
-const RELEASES: &str = "";
+// 新仓库尚未建立：通过编译期环境变量 QUOTA_RELEASE_REPO="owner/name" 注入；未配置时更新返回明确提示。
+const REPO: &str = match option_env!("QUOTA_RELEASE_REPO") {
+    Some(repo) => repo,
+    None => "",
+};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 static BUSY: Mutex<()> = Mutex::new(());
 static CANCELLED: AtomicBool = AtomicBool::new(false);
@@ -81,7 +82,7 @@ fn client() -> Result<Client> {
         .build()
         .map_err(|_| "无法初始化下载服务".into())
 }
-fn latest(client: &Client, pet: bool, preview: bool) -> Result<Release> {
+fn latest(client: &Client, preview: bool) -> Result<Release> {
     if REPO.is_empty() {
         return Err("尚未配置 GitHub 发布仓库（构建时设置 QUOTA_RELEASE_REPO=owner/name）".into());
     }
@@ -95,14 +96,14 @@ fn latest(client: &Client, pet: bool, preview: bool) -> Result<Release> {
         .map_err(|_| "无法获取 GitHub 版本信息")?;
     let releases: Vec<Release> =
         serde_json::from_reader(response.take(8 * 1024 * 1024)).map_err(|_| "版本信息格式错误")?;
-    select(releases, pet, preview).ok_or("没有可用版本".into())
+    select(releases, preview).ok_or("没有可用版本".into())
 }
-fn select(releases: Vec<Release>, pet: bool, preview: bool) -> Option<Release> {
+fn select(releases: Vec<Release>, preview: bool) -> Option<Release> {
     releases
         .into_iter()
         .filter(|r| !r.draft && (!r.prerelease || preview))
         .filter_map(|r| {
-            let version = r.version(pet)?;
+            let version = r.version()?;
             if !preview && !version.pre.is_empty() {
                 return None;
             }
@@ -150,12 +151,8 @@ fn installed_hash() -> Option<String> {
     Some(hash)
 }
 impl Release {
-    fn version(&self, pet: bool) -> Option<Version> {
-        Version::parse(
-            self.tag_name
-                .strip_prefix(if pet { "pet-v" } else { "v" })?,
-        )
-        .ok()
+    fn version(&self) -> Option<Version> {
+        Version::parse(self.tag_name.strip_prefix('v')?).ok()
     }
     fn asset(&self, name: &str) -> Result<&Asset> {
         self.assets
@@ -169,7 +166,10 @@ impl Release {
         }
         let mut text = String::new();
         client
-            .get(format!("https://github.com/{REPO}/releases/download/{}/SHA256SUMS.txt", self.tag_name))
+            .get(format!(
+                "https://github.com/{REPO}/releases/download/{}/SHA256SUMS.txt",
+                self.tag_name
+            ))
             .timeout(Duration::from_secs(15))
             .send()
             .and_then(|r| r.error_for_status())
@@ -194,7 +194,7 @@ impl Release {
         Ok(expected)
     }
     fn info(&self, client: &Client) -> Result<Info> {
-        let version = self.version(false).ok_or("主版本无效")?;
+        let version = self.version().ok_or("主版本无效")?;
         let current = Version::parse(VERSION).map_err(|_| "本机版本无效")?;
         let name = format!("Quota-Setup-v{version}-x64.exe");
         let size = self.asset(&name)?.size;
@@ -228,7 +228,10 @@ impl Release {
             return Err("发布附件大小异常".into());
         }
         let mut res = client
-            .get(format!("https://github.com/{REPO}/releases/download/{}/{name}", self.tag_name))
+            .get(format!(
+                "https://github.com/{REPO}/releases/download/{}/{name}",
+                self.tag_name
+            ))
             .send()
             .and_then(|r| r.error_for_status())
             .map_err(|_| "下载失败，请检查网络连接")?;
@@ -295,7 +298,7 @@ pub async fn check_update(store: State<'_, Shared>, preview: bool, auto: bool) -
             }
         }
         let client = client()?;
-        let info = latest(&client, false, preview)?.info(&client)?;
+        let info = latest(&client, preview)?.info(&client)?;
         if let Ok(data) = serde_json::to_vec(&(now, &info)) {
             let _ = fs::write(path, data);
         }
@@ -324,7 +327,7 @@ pub async fn install_update(
         CANCELLED.store(false, Ordering::Relaxed);
         let client = client()?;
         // 下载前重新读取发布信息，绝不采信前端传入的路径或更换后的同名附件。
-        let release = latest(&client, false, preview)?;
+        let release = latest(&client, preview)?;
         let info = release.info(&client)?;
         if !info.newer || info.version != version || info.hash != hash {
             return Err("发布版本已变化，请重新检查".into());
@@ -360,48 +363,25 @@ pub async fn install_update(
     .await
     .map_err(|_| "安装更新失败")?
 }
-pub fn pet_download(
-    app: &AppHandle,
-    dir: &Path,
-    role: &str,
-    preview: bool,
-) -> Result<(PathBuf, Version)> {
-    let _lock = BUSY.try_lock().map_err(|_| "另一项下载尚未完成")?;
-    CANCELLED.store(false, Ordering::Relaxed);
-    let client = client()?;
-    let r = latest(&client, true, preview)?;
-    let version = r.version(true).ok_or("桌宠版本无效")?;
-    let name = format!("Quota-Pet-{role}-v{version}-x64.zip");
-    let hash = r.hash(&client, &name)?;
-    Ok((r.download(&client, app, dir, &name, &hash)?, version))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn channels_do_not_mix_main_and_pet() {
-        for pet in [false, true] {
-            let prefix = if pet { "pet-v" } else { "v" };
-            let other = if pet { "v" } else { "pet-v" };
-            for preview in [false, true] {
-                for rotate in 0..6 {
-                    let mut items: Vec<Release> = serde_json::from_value(serde_json::json!([
-                        {"tag_name":format!("{prefix}1.2.0"),"assets":[]},
-                        {"tag_name":format!("{prefix}1.10.0"),"assets":[]},
-                        {"tag_name":format!("{prefix}2.0.0-beta.1"),"assets":[]},
-                        {"tag_name":format!("{prefix}2.1.0"),"assets":[],"prerelease":true},
-                        {"tag_name":format!("{other}9.0.0"),"assets":[]},
-                        {"tag_name":format!("{prefix}8.0.0"),"assets":[],"draft":true}
-                    ]))
-                    .unwrap();
-                    items.rotate_left(rotate);
-                    let expected = if preview { "2.1.0" } else { "1.10.0" };
-                    assert_eq!(
-                        select(items, pet, preview).unwrap().tag_name,
-                        format!("{prefix}{expected}")
-                    );
-                }
+    fn selects_only_main_release_tags() {
+        for preview in [false, true] {
+            for rotate in 0..6 {
+                let mut items: Vec<Release> = serde_json::from_value(serde_json::json!([
+                    {"tag_name":"v1.2.0","assets":[]},
+                    {"tag_name":"v1.10.0","assets":[]},
+                    {"tag_name":"v2.0.0-beta.1","assets":[]},
+                    {"tag_name":"v2.1.0","assets":[],"prerelease":true},
+                    {"tag_name":"pet-v9.0.0","assets":[]},
+                    {"tag_name":"v8.0.0","assets":[],"draft":true}
+                ]))
+                .unwrap();
+                items.rotate_left(rotate);
+                let expected = if preview { "v2.1.0" } else { "v1.10.0" };
+                assert_eq!(select(items, preview).unwrap().tag_name, expected);
             }
         }
     }

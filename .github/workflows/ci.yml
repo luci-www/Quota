@@ -40,18 +40,8 @@ jobs:
       - name: Exercise Vue interactions in Chrome
         run: npm test
 
-      - name: Build and smoke test both WebViews
+      - name: Build and smoke test desktop app
         run: |
           npm run tauri -- build --debug --no-bundle -- --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/package-desktop.mjs --smoke src-tauri/target/debug/Quota.exe
-
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: "8.0.x"
-
-      - name: Audit pet dependencies
-        run: dotnet restore pet_host/Quota.Pet.csproj -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror:NU1901,NU1902,NU1903,NU1904
-
-      - name: Build pet host and bundled core
-        run: dotnet build pet_host/Quota.Pet.csproj --no-restore --configuration Release

@@ -37,7 +37,11 @@ pub fn as_text(value: &Value) -> Option<String> {
 
 /// 去首尾空白后的字符串（非字符串返回空串）。
 pub fn as_str(value: Option<&Value>) -> String {
-    value.and_then(Value::as_str).unwrap_or_default().trim().to_string()
+    value
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string()
 }
 
 /// 对象成员（非对象或缺失返回 None）。
@@ -216,7 +220,10 @@ pub fn fmt_flex_time(raw: &str) -> String {
 
 /// 时间字段统一取文本（字符串或数字），对齐 Go 的 `*TimeText`。
 pub fn time_text(value: Option<&Value>) -> String {
-    value.and_then(as_text).map(|s| s.trim().to_string()).unwrap_or_default()
+    value
+        .and_then(as_text)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
 }
 
 /// 取第一个非空字符串（去首尾空白）。
@@ -249,7 +256,9 @@ pub fn parse_unsigned_money(raw: &str) -> Option<f64> {
             _ => return None,
         }
     }
-    raw.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0)
+    raw.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.0)
 }
 
 /// 平台返回的状态词 + 百分比 → 窗口状态（对齐 QuotaPanel `normalizeStatus(status, percent)`）。
@@ -282,7 +291,11 @@ pub fn normalize_cookie_header(raw: &str) -> String {
         text = &text[7..];
     }
     let folded = text.replace("\r\n", ";").replace(['\r', '\n'], ";");
-    let cleaned: Vec<&str> = folded.split(';').map(str::trim).filter(|p| !p.is_empty()).collect();
+    let cleaned: Vec<&str> = folded
+        .split(';')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
     cleaned.join("; ")
 }
 

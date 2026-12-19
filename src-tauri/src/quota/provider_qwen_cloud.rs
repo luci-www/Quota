@@ -4,9 +4,12 @@ use crate::quota::http::{get_raw, post_form_raw};
 use crate::quota::i18n::text;
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Status,
+    WindowStatus,
 };
-use crate::quota::util::{clamp_percent, field, format_amount, normalize_cookie_header, now, parse_flex_time};
+use crate::quota::util::{
+    clamp_percent, field, format_amount, normalize_cookie_header, now, parse_flex_time,
+};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -17,7 +20,12 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "Qwen Cloud Token Plan",
     description: "provider.qwen-cloud.description",
     credential: CredentialKind::Cookie,
-    fields: &[FieldSpec::secret("COOKIE", "provider.qwen-cloud.keyLabel", "provider.qwen-cloud.keyHint").multiline()],
+    fields: &[FieldSpec::secret(
+        "COOKIE",
+        "provider.qwen-cloud.keyLabel",
+        "provider.qwen-cloud.keyHint",
+    )
+    .multiline()],
     key_optional: false,
     docs_url: "https://home.qwencloud.com",
 };
@@ -51,16 +59,24 @@ pub fn cookie_value(cookie: &str, name: &str) -> String {
 }
 
 pub fn has_login_ticket(cookie: &str) -> bool {
-    ["login_aliyunid_ticket", "qwen_sso_ticket", "login_qwencloud_ticket"]
-        .iter()
-        .any(|name| !cookie_value(cookie, name).is_empty())
+    [
+        "login_aliyunid_ticket",
+        "qwen_sso_ticket",
+        "login_qwencloud_ticket",
+    ]
+    .iter()
+    .any(|name| !cookie_value(cookie, name).is_empty())
 }
 
 fn looks_like_login_page(html: &str) -> bool {
     let lowered = html.to_lowercase();
-    ["signin.aliyun.com", "passport.alibabacloud.com", "login.qwencloud.com"]
-        .iter()
-        .any(|marker| lowered.contains(marker))
+    [
+        "signin.aliyun.com",
+        "passport.alibabacloud.com",
+        "login.qwencloud.com",
+    ]
+    .iter()
+    .any(|marker| lowered.contains(marker))
 }
 
 /// 手工扫描 `(?i)sec[_-]?token["']?\s*[:=]\s*["']([^"']+)["']`。
@@ -127,7 +143,11 @@ pub fn expand(value: &Value, depth: usize) -> Value {
             }
             value.clone()
         }
-        Value::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), expand(v, depth + 1))).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), expand(v, depth + 1)))
+                .collect(),
+        ),
         Value::Array(items) => Value::Array(items.iter().map(|v| expand(v, depth + 1)).collect()),
         _ => value.clone(),
     }
@@ -142,15 +162,21 @@ fn number(value: &Value) -> Option<f64> {
 }
 
 fn string_value(value: &Value) -> String {
-    crate::quota::util::as_text(value).map(|s| s.trim().to_string()).unwrap_or_default()
+    crate::quota::util::as_text(value)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
 }
 
 pub fn find_usage_object(value: &Value) -> Option<Value> {
     match value {
         Value::Object(map) => {
-            if ["per5HourPercentage", "per1WeekPercentage", "per1MonthPercentage"]
-                .iter()
-                .any(|k| field(value, &[k]).is_some())
+            if [
+                "per5HourPercentage",
+                "per1WeekPercentage",
+                "per1MonthPercentage",
+            ]
+            .iter()
+            .any(|k| field(value, &[k]).is_some())
             {
                 return Some(value.clone());
             }
@@ -219,9 +245,24 @@ pub fn find_deep(value: &Value, key: &str) -> Option<Value> {
 pub fn windows_from_usage(usage: &Value) -> Vec<QuotaWindow> {
     let mut windows = Vec::new();
     for (key, label_key, percent_key, reset_key) in [
-        ("five-hour", "quota.window.5h", "per5HourPercentage", "per5HourResetTime"),
-        ("weekly", "quota.window.weekly", "per1WeekPercentage", "per1WeekResetTime"),
-        ("monthly", "quota.window.monthly", "per1MonthPercentage", "per1MonthResetTime"),
+        (
+            "five-hour",
+            "quota.window.5h",
+            "per5HourPercentage",
+            "per5HourResetTime",
+        ),
+        (
+            "weekly",
+            "quota.window.weekly",
+            "per1WeekPercentage",
+            "per1WeekResetTime",
+        ),
+        (
+            "monthly",
+            "quota.window.monthly",
+            "per1MonthPercentage",
+            "per1MonthResetTime",
+        ),
     ] {
         let Some(raw) = lookup_keys(usage, &[percent_key]) else {
             continue;
@@ -252,7 +293,11 @@ pub fn plan_from_subscription(raw: &str) -> String {
         return String::new();
     };
     let expanded = expand(&parsed, 0);
-    let code = find_string(&expanded, &["specCode", "spec_code", "planName", "plan_name"]).to_lowercase();
+    let code = find_string(
+        &expanded,
+        &["specCode", "spec_code", "planName", "plan_name"],
+    )
+    .to_lowercase();
     match code.as_str() {
         "lite" | "standard" | "pro" | "max" => {
             let mut chars = code.chars();
@@ -313,13 +358,21 @@ pub fn apply_totals(windows: &mut [QuotaWindow], totals: &Totals) {
             continue;
         };
         let used = total * window.used_percent / 100.0;
-        window.detail = format!("{} / {} credits used", format_amount(used), format_amount(total));
+        window.detail = format!(
+            "{} / {} credits used",
+            format_amount(used),
+            format_amount(total)
+        );
     }
 }
 
 fn host_of(base: &str) -> String {
     let without = base.split("://").nth(1).unwrap_or(base);
-    without.split(['/', ':']).next().unwrap_or(without).to_string()
+    without
+        .split(['/', ':'])
+        .next()
+        .unwrap_or(without)
+        .to_string()
 }
 
 fn trace_id() -> String {
@@ -327,7 +380,10 @@ fn trace_id() -> String {
 }
 
 fn map_auth(error: ProviderError, secrets: &[&str]) -> ProviderError {
-    if matches!(error.code, ErrorCode::AuthExpired | ErrorCode::PermissionDenied) {
+    if matches!(
+        error.code,
+        ErrorCode::AuthExpired | ErrorCode::PermissionDenied
+    ) {
         ProviderError::with_detail(error.code, text("error.qwencloud.cookie-expired"))
     } else {
         ProviderError::with_detail(
@@ -335,7 +391,10 @@ fn map_auth(error: ProviderError, secrets: &[&str]) -> ProviderError {
             format!(
                 "{} {}",
                 text("error.qwencloud.qwen-cloud-query-failed"),
-                crate::quota::util::truncate(&crate::quota::redact::redact_detail(&error.detail, secrets), 300)
+                crate::quota::util::truncate(
+                    &crate::quota::redact::redact_detail(&error.detail, secrets),
+                    300
+                )
             ),
         )
     }
@@ -346,11 +405,23 @@ struct Options {
     data: String,
 }
 
-fn resolve_sec_token(opts: &Options, cookie: &str, timeout: Duration) -> Result<String, ProviderError> {
-    let expired = || ProviderError::with_detail(ErrorCode::AuthExpired, text("error.qwencloud.cookie-expired"));
+fn resolve_sec_token(
+    opts: &Options,
+    cookie: &str,
+    timeout: Duration,
+) -> Result<String, ProviderError> {
+    let expired = || {
+        ProviderError::with_detail(
+            ErrorCode::AuthExpired,
+            text("error.qwencloud.cookie-expired"),
+        )
+    };
     if let Ok(response) = get_raw(
         &format!("{}{DASHBOARD_PATH}", opts.dashboard),
-        &[("Accept", "text/html,application/xhtml+xml"), ("Cookie", cookie)],
+        &[
+            ("Accept", "text/html,application/xhtml+xml"),
+            ("Cookie", cookie),
+        ],
         timeout,
     ) {
         if response.is_success() {
@@ -365,13 +436,17 @@ fn resolve_sec_token(opts: &Options, cookie: &str, timeout: Duration) -> Result<
     }
     if let Ok(response) = get_raw(
         &format!("{}{USER_INFO_PATH}", opts.dashboard),
-        &[("Accept", "application/json, text/plain, */*"), ("Cookie", cookie)],
+        &[
+            ("Accept", "application/json, text/plain, */*"),
+            ("Cookie", cookie),
+        ],
         timeout,
     ) {
         if response.is_success() {
             if let Ok(parsed) = serde_json::from_str::<Value>(&response.body) {
                 let expanded = expand(&parsed, 0);
-                let token = find_string(&expanded, &["secToken", "sec_token", "csrfToken", "token"]);
+                let token =
+                    find_string(&expanded, &["secToken", "sec_token", "csrfToken", "token"]);
                 if !token.is_empty() {
                     return Ok(token);
                 }
@@ -405,7 +480,14 @@ fn api_headers(opts: &Options, cookie: &str) -> Vec<(&'static str, String)> {
     headers
 }
 
-fn post_api(opts: &Options, cookie: &str, sec_token: &str, api: &str, extra: Value, timeout: Duration) -> Result<String, ProviderError> {
+fn post_api(
+    opts: &Options,
+    cookie: &str,
+    sec_token: &str,
+    api: &str,
+    extra: Value,
+    timeout: Duration,
+) -> Result<String, ProviderError> {
     let mut data = extra.as_object().cloned().unwrap_or_default();
     let mut cornerstone = json!({
         "feTraceId": trace_id(),
@@ -441,7 +523,10 @@ fn post_api(opts: &Options, cookie: &str, sec_token: &str, api: &str, extra: Val
     let refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let response = post_form_raw(&url, &refs, &form, timeout)?;
     if !response.is_success() {
-        return Err(map_auth(response.error(&[cookie, sec_token]), &[cookie, sec_token]));
+        return Err(map_auth(
+            response.error(&[cookie, sec_token]),
+            &[cookie, sec_token],
+        ));
     }
     Ok(response.body)
 }
@@ -465,21 +550,33 @@ impl Provider for QwenCloudProvider {
                 let base = base.trim_end_matches('/').to_string();
                 (base.clone(), base)
             }
-            None => ("https://home.qwencloud.com".to_string(), "https://cs-data.qwencloud.com".to_string()),
+            None => (
+                "https://home.qwencloud.com".to_string(),
+                "https://cs-data.qwencloud.com".to_string(),
+            ),
         };
         let opts = Options { dashboard, data };
         let sec_token = resolve_sec_token(&opts, &cookie, timeout)?;
         let usage_raw = post_api(&opts, &cookie, &sec_token, USAGE_API, json!({}), timeout)?;
         let parsed: Value = serde_json::from_str(&usage_raw).map_err(|_| {
-            ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.qwencloud.failed-to-parse-qwen-cloud-response"))
+            ProviderError::with_detail(
+                ErrorCode::InvalidResponse,
+                text("error.qwencloud.failed-to-parse-qwen-cloud-response"),
+            )
         })?;
         let expanded = expand(&parsed, 0);
         let Some(usage) = find_usage_object(&expanded) else {
-            return Err(ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.qwencloud.no-quota")));
+            return Err(ProviderError::with_detail(
+                ErrorCode::InvalidResponse,
+                text("error.qwencloud.no-quota"),
+            ));
         };
         let mut windows = windows_from_usage(&usage);
         if windows.is_empty() {
-            return Err(ProviderError::with_detail(ErrorCode::InvalidResponse, text("error.qwencloud.no-quota")));
+            return Err(ProviderError::with_detail(
+                ErrorCode::InvalidResponse,
+                text("error.qwencloud.no-quota"),
+            ));
         }
         let mut plan = String::new();
         if let Ok(raw) = post_api(
@@ -492,9 +589,16 @@ impl Provider for QwenCloudProvider {
         ) {
             plan = plan_from_subscription(&raw);
         }
-        let totals = post_api(&opts, &cookie, &sec_token, QUOTA_CONFIG_API, json!({}), timeout)
-            .map(|raw| read_quota_totals(&raw, &plan))
-            .unwrap_or_default();
+        let totals = post_api(
+            &opts,
+            &cookie,
+            &sec_token,
+            QUOTA_CONFIG_API,
+            json!({}),
+            timeout,
+        )
+        .map(|raw| read_quota_totals(&raw, &plan))
+        .unwrap_or_default();
         if plan.is_empty() {
             plan = "Qwen Cloud Token Plan".into();
         }
@@ -532,7 +636,8 @@ mod tests {
 
     #[test]
     fn cookie_helpers_and_ticket_check() {
-        let cookie = normalize_cookie_header("login_aliyunid_ticket=abc; login_aliyunid_csrf=xyz; cna=1");
+        let cookie =
+            normalize_cookie_header("login_aliyunid_ticket=abc; login_aliyunid_csrf=xyz; cna=1");
         assert!(has_login_ticket(&cookie));
         assert_eq!(cookie_value(&cookie, "login_aliyunid_csrf"), "xyz");
         assert_eq!(cookie_value(&cookie, "cna"), "1");
@@ -541,11 +646,17 @@ mod tests {
 
     #[test]
     fn extracts_sec_token_in_several_forms() {
-        assert_eq!(extract_sec_token(r#"<script>window.go={sec_token:"abc-123"};</script>"#), "abc-123");
+        assert_eq!(
+            extract_sec_token(r#"<script>window.go={sec_token:"abc-123"};</script>"#),
+            "abc-123"
+        );
         assert_eq!(extract_sec_token("var x = 'sec-token': 'zzz';"), "zzz");
         assert_eq!(extract_sec_token(r#"secToken = "q1""#), "q1");
         assert_eq!(extract_sec_token("no token here"), "");
-        assert_eq!(extract_sec_token(r#"sec_token:'first' sec_token:"second""#), "first");
+        assert_eq!(
+            extract_sec_token(r#"sec_token:'first' sec_token:"second""#),
+            "first"
+        );
     }
 
     #[test]
@@ -564,12 +675,20 @@ mod tests {
 
     #[test]
     fn plan_names_and_totals() {
-        assert_eq!(plan_from_subscription(r#"{"data":{"specCode":"pro"}}"#), "Pro");
-        assert_eq!(plan_from_subscription(r#"{"data":{"plan_name":"lite"}}"#), "Lite");
+        assert_eq!(
+            plan_from_subscription(r#"{"data":{"specCode":"pro"}}"#),
+            "Pro"
+        );
+        assert_eq!(
+            plan_from_subscription(r#"{"data":{"plan_name":"lite"}}"#),
+            "Lite"
+        );
         assert_eq!(plan_from_subscription("not json"), "");
         let config = json!({"DataV2": {"data": json!({"standard": {"five_hour": 100, "fiveHour": 999, "weekly": 200, "monthly": "300"}}).to_string()}}).to_string();
         let totals = read_quota_totals(&config, "Standard");
-        let mut windows = windows_from_usage(&json!({"per5HourPercentage": 0.5, "per1WeekPercentage": 0.25, "per1MonthPercentage": 1.0}));
+        let mut windows = windows_from_usage(
+            &json!({"per5HourPercentage": 0.5, "per1WeekPercentage": 0.25, "per1MonthPercentage": 1.0}),
+        );
         apply_totals(&mut windows, &totals);
         assert_eq!(windows[0].detail, "50 / 100 credits used");
         assert_eq!(windows[1].detail, "50 / 200 credits used");
@@ -579,13 +698,30 @@ mod tests {
     #[test]
     fn full_flow_with_dashboard_and_gateway() {
         let server = MockServer::start(vec![
-            ("/billing/subscription/token-plan-individual", MockResponse { status: 200, body: r#"<html><script>var o={sec_token:"tok-1"}</script></html>"#.into(), headers: vec![("Content-Type".into(), "text/html".into())] }),
-            ("/data/api.json", MockResponse::json(r#"{"DataV2":{"data":"{\"per5HourPercentage\":0.9,\"per5HourResetTime\":\"2026-01-01T05:00:00Z\"}"}}"#)),
+            (
+                "/billing/subscription/token-plan-individual",
+                MockResponse {
+                    status: 200,
+                    body: r#"<html><script>var o={sec_token:"tok-1"}</script></html>"#.into(),
+                    headers: vec![("Content-Type".into(), "text/html".into())],
+                },
+            ),
+            (
+                "/data/api.json",
+                MockResponse::json(
+                    r#"{"DataV2":{"data":"{\"per5HourPercentage\":0.9,\"per5HourResetTime\":\"2026-01-01T05:00:00Z\"}"}}"#,
+                ),
+            ),
         ]);
         let account = Account::default();
         let mut fields = Fields::new();
-        fields.insert("COOKIE".into(), "login_aliyunid_ticket=t; login_aliyunid_csrf=c".into());
-        let endpoints = Endpoints { base_url: Some(server.base_url()) };
+        fields.insert(
+            "COOKIE".into(),
+            "login_aliyunid_ticket=t; login_aliyunid_csrf=c".into(),
+        );
+        let endpoints = Endpoints {
+            base_url: Some(server.base_url()),
+        };
         let ctx = QueryContext::simple(&account, &fields, &endpoints);
         let snap = QWEN_CLOUD.query(&ctx).unwrap();
         assert_eq!(snap.plan, "Qwen Cloud Token Plan");
@@ -593,7 +729,10 @@ mod tests {
         assert_eq!(snap.windows[0].used_percent, 90.0);
         assert_eq!(snap.status, Status::Warning);
         let reqs = server.requests();
-        assert!(reqs[0].header("Cookie").unwrap().contains("login_aliyunid_ticket=t"));
+        assert!(reqs[0]
+            .header("Cookie")
+            .unwrap()
+            .contains("login_aliyunid_ticket=t"));
         assert_eq!(reqs[1].header("x-xsrf-token"), Some("c"));
         assert_eq!(reqs[1].header("X-Requested-With"), Some("XMLHttpRequest"));
     }
@@ -602,12 +741,18 @@ mod tests {
     fn login_page_means_cookie_expired() {
         let server = MockServer::start(vec![(
             "/billing/subscription/token-plan-individual",
-            MockResponse { status: 200, body: "<html>redirect signin.aliyun.com/login</html>".into(), headers: vec![] },
+            MockResponse {
+                status: 200,
+                body: "<html>redirect signin.aliyun.com/login</html>".into(),
+                headers: vec![],
+            },
         )]);
         let account = Account::default();
         let mut fields = Fields::new();
         fields.insert("COOKIE".into(), "qwen_sso_ticket=t".into());
-        let endpoints = Endpoints { base_url: Some(server.base_url()) };
+        let endpoints = Endpoints {
+            base_url: Some(server.base_url()),
+        };
         let ctx = QueryContext::simple(&account, &fields, &endpoints);
         let err = QWEN_CLOUD.query(&ctx).unwrap_err();
         assert_eq!(err.code, ErrorCode::AuthExpired);

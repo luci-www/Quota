@@ -4,7 +4,8 @@ use crate::quota::http::get_json;
 use crate::quota::i18n::text;
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status,
+    WindowStatus,
 };
 use crate::quota::util::clamp_percent;
 use serde_json::Value;
@@ -18,7 +19,11 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "GitHub Copilot",
     description: "provider.copilot.description",
     credential: CredentialKind::ApiKey,
-    fields: &[FieldSpec::secret("API_KEY", "provider.copilot.keyLabel", "ghu_...")],
+    fields: &[FieldSpec::secret(
+        "API_KEY",
+        "provider.copilot.keyLabel",
+        "ghu_...",
+    )],
     key_optional: false,
     docs_url: "https://github.com/deviffyy/OpenQuota",
 };
@@ -62,7 +67,10 @@ pub fn parse_copilot(value: &Value) -> Result<Snapshot, ProviderError> {
         updated_at: crate::quota::util::now(),
         ..Default::default()
     };
-    let reset_raw = value.get("quota_reset_date").and_then(Value::as_str).unwrap_or_default();
+    let reset_raw = value
+        .get("quota_reset_date")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let reset_at = crate::quota::util::parse_flex_time(reset_raw);
     let candidates = [
         ("premium_interactions", "quota.field.premium-requests"),
@@ -78,9 +86,18 @@ pub fn parse_copilot(value: &Value) -> Result<Snapshot, ProviderError> {
         if key == "premium_requests" && !snap.windows.is_empty() {
             continue;
         }
-        let entitlement = entry.get("entitlement").and_then(Value::as_f64).unwrap_or(0.0);
-        let remaining = entry.get("remaining").and_then(Value::as_f64).unwrap_or(0.0);
-        let unlimited = entry.get("unlimited").and_then(Value::as_bool).unwrap_or(false);
+        let entitlement = entry
+            .get("entitlement")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let remaining = entry
+            .get("remaining")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let unlimited = entry
+            .get("unlimited")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         if unlimited || entitlement < 0.0 || remaining < 0.0 {
             snap.stats.push(Stat {
                 label: text(label_key),
@@ -175,7 +192,9 @@ mod tests {
     fn requests_github_copilot_endpoint_with_token_header() {
         let server = MockServer::start(vec![(
             "/copilot_internal/user",
-            MockResponse::json(r#"{"copilot_plan":"pro","quota_snapshots":{"chat":{"entitlement":100,"remaining":40}}}"#),
+            MockResponse::json(
+                r#"{"copilot_plan":"pro","quota_snapshots":{"chat":{"entitlement":100,"remaining":40}}}"#,
+            ),
         )]);
         let account = Account::default();
         let mut fields = Fields::new();

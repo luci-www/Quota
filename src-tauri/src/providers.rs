@@ -396,7 +396,10 @@ impl Source {
                     let legacy = dir.join(if claude {
                         crate::settings::LEGACY_STATUSLINE_FILE.to_string()
                     } else {
-                        format!("antigravity-cli/{}", crate::settings::LEGACY_STATUSLINE_FILE)
+                        format!(
+                            "antigravity-cli/{}",
+                            crate::settings::LEGACY_STATUSLINE_FILE
+                        )
                     });
                     if legacy.is_file() {
                         file = legacy;
@@ -578,9 +581,10 @@ impl Source {
             Err(err) => {
                 if info.credential == CredentialKind::BrowserSession {
                     match err.code {
-                        ErrorCode::HumanVerificationRequired => {
-                            browser.suspend(&self.account_id, crate::quota::browser::PAUSE_AFTER_CHALLENGE)
-                        }
+                        ErrorCode::HumanVerificationRequired => browser.suspend(
+                            &self.account_id,
+                            crate::quota::browser::PAUSE_AFTER_CHALLENGE,
+                        ),
                         ErrorCode::AuthExpired => browser.invalidate(&self.account_id),
                         _ => {}
                     }
@@ -988,10 +992,26 @@ mod tests {
             plan: "Pro".into(),
             status: Status::Warning,
             windows: vec![
-                QuotaWindow { key: "5h".into(), label: "5 小时".into(), used_percent: 35.0, reset_at: Some(1_800_000_000), minutes: 300, ..Default::default() },
-                QuotaWindow { key: "w".into(), label: String::new(), used_percent: 120.0, ..Default::default() },
+                QuotaWindow {
+                    key: "5h".into(),
+                    label: "5 小时".into(),
+                    used_percent: 35.0,
+                    reset_at: Some(1_800_000_000),
+                    minutes: 300,
+                    ..Default::default()
+                },
+                QuotaWindow {
+                    key: "w".into(),
+                    label: String::new(),
+                    used_percent: 120.0,
+                    ..Default::default()
+                },
             ],
-            balances: vec![Stat { label: "余额".into(), value: "$3.20".into(), muted: false }],
+            balances: vec![Stat {
+                label: "余额".into(),
+                value: "$3.20".into(),
+                muted: false,
+            }],
             updated_at: 1_700_000_000,
             ..Default::default()
         };

@@ -25,7 +25,11 @@ pub struct OpenRouterProvider;
 pub static OPENROUTER: OpenRouterProvider = OpenRouterProvider;
 
 /// 字段规格（常量提升为 `'static` 切片；敏感字段 API_KEY 只存 Windows 凭据管理器）。
-const FIELDS: &[FieldSpec] = &[FieldSpec::secret("API_KEY", "quota.field.api-key", "sk-or-...")];
+const FIELDS: &[FieldSpec] = &[FieldSpec::secret(
+    "API_KEY",
+    "quota.field.api-key",
+    "sk-or-...",
+)];
 
 fn num(value: &Value) -> f64 {
     value.as_f64().unwrap_or(0.0)
@@ -93,8 +97,14 @@ impl Provider for OpenRouterProvider {
             status: Status::Ok,
             stats: vec![
                 stat("quota.field.total-usage", format!("${usage:.2}")),
-                stat("quota.field.today", format!("${:.2}", num(&data["usage_daily"]))),
-                stat("quota.field.month", format!("${:.2}", num(&data["usage_monthly"]))),
+                stat(
+                    "quota.field.today",
+                    format!("${:.2}", num(&data["usage_daily"])),
+                ),
+                stat(
+                    "quota.field.month",
+                    format!("${:.2}", num(&data["usage_monthly"])),
+                ),
             ],
             quota_source: PROVIDER_ID.to_string(),
             updated_at: chrono::Utc::now().timestamp(),
@@ -104,7 +114,11 @@ impl Provider for OpenRouterProvider {
         match opt_num(&data["limit"]) {
             Some(limit) => {
                 let remaining = opt_num(&data["limit_remaining"]).unwrap_or(limit - usage);
-                let percent = if limit > 0.0 { usage / limit * 100.0 } else { 0.0 };
+                let percent = if limit > 0.0 {
+                    usage / limit * 100.0
+                } else {
+                    0.0
+                };
                 let status = Status::normalize(percent);
                 snapshot.status = status;
                 snapshot.windows.push(QuotaWindow {
@@ -116,7 +130,10 @@ impl Provider for OpenRouterProvider {
                     reset_at: None,
                     minutes: 0,
                 });
-                snapshot.balances.push(stat("quota.field.key-remaining", format!("${remaining:.2}")));
+                snapshot.balances.push(stat(
+                    "quota.field.key-remaining",
+                    format!("${remaining:.2}"),
+                ));
             }
             None => {
                 snapshot.summary = "quota.field.no-usage-limit".to_string();
@@ -129,9 +146,10 @@ impl Provider for OpenRouterProvider {
             let used = num(&credits["data"]["total_usage"]);
             if total > 0.0 {
                 let available = (total - used).max(0.0);
-                snapshot
-                    .balances
-                    .push(stat("quota.field.available-balance", format!("${available:.2}")));
+                snapshot.balances.push(stat(
+                    "quota.field.available-balance",
+                    format!("${available:.2}"),
+                ));
             }
         }
 
@@ -219,7 +237,11 @@ mod tests {
         let labels: Vec<&str> = snap.stats.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(
             labels,
-            ["quota.field.total-usage", "quota.field.today", "quota.field.month"]
+            [
+                "quota.field.total-usage",
+                "quota.field.today",
+                "quota.field.month"
+            ]
         );
         assert_eq!(snap.stats[0].value, "$2.50");
         assert_eq!(snap.stats[1].value, "$0.50");
@@ -255,7 +277,9 @@ mod tests {
             vec![
                 (
                     "/api/v1/key",
-                    MockResponse::json(r#"{"data":{"label":"x","limit":null,"usage":1.234,"usage_daily":0.005,"usage_monthly":3}}"#),
+                    MockResponse::json(
+                        r#"{"data":{"label":"x","limit":null,"usage":1.234,"usage_daily":0.005,"usage_monthly":3}}"#,
+                    ),
                 ),
                 (
                     "/api/v1/credits",
@@ -266,14 +290,20 @@ mod tests {
         );
         let snap = run(&fx).expect("snapshot");
         assert!(snap.windows.is_empty());
-        assert!(snap.balances.is_empty(), "credits failure must not add balances");
+        assert!(
+            snap.balances.is_empty(),
+            "credits failure must not add balances"
+        );
         assert_eq!(snap.summary, "quota.field.no-usage-limit");
         assert_eq!(snap.status, Status::Ok);
         assert_eq!(snap.stats[0].value, "$1.23");
         assert_eq!(snap.stats[1].value, "$0.01");
         assert_eq!(snap.stats[2].value, "$3.00");
         // 没有 limit 时不产生「Key 剩余额度」。
-        assert!(!snap.balances.iter().any(|b| b.label == "quota.field.key-remaining"));
+        assert!(!snap
+            .balances
+            .iter()
+            .any(|b| b.label == "quota.field.key-remaining"));
     }
 
     #[test]
@@ -282,7 +312,9 @@ mod tests {
             vec![
                 (
                     "/api/v1/key",
-                    MockResponse::json(r#"{"data":{"label":"y","limit":20,"limit_remaining":null,"usage":4,"usage_daily":0,"usage_monthly":4}}"#),
+                    MockResponse::json(
+                        r#"{"data":{"label":"y","limit":20,"limit_remaining":null,"usage":4,"usage_daily":0,"usage_monthly":4}}"#,
+                    ),
                 ),
                 (
                     "/api/v1/credits",
@@ -353,31 +385,40 @@ mod tests {
             let fx = fixture(
                 vec![(
                     "/api/v1/key",
-                    MockResponse::with_status(status, r#"{"error":{"message":"invalid credential sk-or-leak-999"}}"#),
+                    MockResponse::with_status(
+                        status,
+                        r#"{"error":{"message":"invalid credential sk-or-leak-999"}}"#,
+                    ),
                 )],
                 "sk-or-leak-999",
             );
             let err = run(&fx).unwrap_err();
             assert_eq!(err.code, expected, "status {status}");
-            assert!(!err.detail.contains("sk-or-leak-999"), "key leaked in detail: {}", err.detail);
+            assert!(
+                !err.detail.contains("sk-or-leak-999"),
+                "key leaked in detail: {}",
+                err.detail
+            );
             assert!(err.detail.contains("HTTP"), "detail = {}", err.detail);
         }
     }
 
     #[test]
     fn invalid_payload_is_invalid_response() {
-        let cases = [
-            r#"{"data":null}"#,
-            r#"{}"#,
-            r#"{"data":[]}"#,
-        ];
+        let cases = [r#"{"data":null}"#, r#"{}"#, r#"{"data":[]}"#];
         for body in cases {
-            let fx = fixture(vec![("/api/v1/key", MockResponse::json(body))], "sk-or-test");
+            let fx = fixture(
+                vec![("/api/v1/key", MockResponse::json(body))],
+                "sk-or-test",
+            );
             let err = run(&fx).unwrap_err();
             assert_eq!(err.code, ErrorCode::InvalidResponse, "body {body}");
         }
         // 非 JSON 响应
-        let fx = fixture(vec![("/api/v1/key", MockResponse::with_status(200, "not json"))], "sk-or-test");
+        let fx = fixture(
+            vec![("/api/v1/key", MockResponse::with_status(200, "not json"))],
+            "sk-or-test",
+        );
         assert_eq!(run(&fx).unwrap_err().code, ErrorCode::InvalidResponse);
     }
 

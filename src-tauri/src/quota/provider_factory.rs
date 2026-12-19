@@ -5,10 +5,12 @@ use crate::quota::i18n::text;
 use crate::quota::provider::{Provider, ProviderInfo, QueryContext};
 use crate::quota::redact::redact_detail;
 use crate::quota::types::{
-    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status, WindowStatus,
+    CredentialKind, ErrorCode, FieldSpec, ProviderError, QuotaWindow, Snapshot, Stat, Status,
+    WindowStatus,
 };
 use crate::quota::util::{
-    as_f64, as_text, clamp_percent, field, normalize_cookie_header, now, parse_flex_time, percent_from_used,
+    as_f64, as_text, clamp_percent, field, normalize_cookie_header, now, parse_flex_time,
+    percent_from_used,
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -20,7 +22,11 @@ pub const INFO: ProviderInfo = ProviderInfo {
     name: "Factory Droid",
     description: "provider.factory.description",
     credential: CredentialKind::ApiKey,
-    fields: &[FieldSpec::secret("API_KEY", "API Key", "provider.factory.keyHint")],
+    fields: &[FieldSpec::secret(
+        "API_KEY",
+        "API Key",
+        "provider.factory.keyHint",
+    )],
     key_optional: false,
     docs_url: "https://factory.ai",
 };
@@ -64,7 +70,10 @@ pub fn auth_headers(raw: &str) -> Result<Vec<(&'static str, String)>, ProviderEr
 }
 
 fn trimmed(value: Option<&Value>) -> String {
-    value.and_then(as_text).map(|s| s.trim().to_string()).unwrap_or_default()
+    value
+        .and_then(as_text)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
 }
 
 pub fn plan_name(auth: &Value) -> String {
@@ -114,7 +123,12 @@ fn reset_of(window: &Value, now_secs: i64) -> Option<i64> {
     parse_flex_time(&raw)
 }
 
-fn pool_windows(pool: &Value, key_prefix: &str, label_prefix: &str, now_secs: i64) -> Vec<QuotaWindow> {
+fn pool_windows(
+    pool: &Value,
+    key_prefix: &str,
+    label_prefix: &str,
+    now_secs: i64,
+) -> Vec<QuotaWindow> {
     let specs = [
         ("five-hour", "quota.window.5h"),
         ("weekly", "quota.window.weekly"),
@@ -158,7 +172,8 @@ fn pool_has_data(pool: &Value) -> bool {
                 return true;
             }
         }
-        if field(window, &["windowEnd"]).is_some() || field(window, &["secondsRemaining"]).is_some() {
+        if field(window, &["windowEnd"]).is_some() || field(window, &["secondsRemaining"]).is_some()
+        {
             return true;
         }
     }
@@ -207,13 +222,19 @@ fn usage_detail(object: &Value) -> String {
     let used = field(object, &["userTokens"]).and_then(as_f64);
     let limit = field(object, &["totalAllowance"]).and_then(as_f64);
     match (used, limit) {
-        (Some(u), Some(l)) if l > 0.0 => format!("{} / {} tokens", crate::quota::util::format_amount(u), crate::quota::util::format_amount(l)),
+        (Some(u), Some(l)) if l > 0.0 => format!(
+            "{} / {} tokens",
+            crate::quota::util::format_amount(u),
+            crate::quota::util::format_amount(l)
+        ),
         _ => String::new(),
     }
 }
 
 pub fn usage_windows(usage: &Value) -> Vec<QuotaWindow> {
-    let reset_at = field(usage, &["endDate"]).and_then(as_text).and_then(|s| parse_flex_time(&s));
+    let reset_at = field(usage, &["endDate"])
+        .and_then(as_text)
+        .and_then(|s| parse_flex_time(&s));
     let mut windows = Vec::new();
     for (key, label_key, object_key) in [
         ("standard", "quota.field.standard-tokens", "standard"),
@@ -239,7 +260,10 @@ pub fn usage_windows(usage: &Value) -> Vec<QuotaWindow> {
 }
 
 fn auth_error(error: ProviderError) -> ProviderError {
-    if matches!(error.code, ErrorCode::AuthExpired | ErrorCode::PermissionDenied) {
+    if matches!(
+        error.code,
+        ErrorCode::AuthExpired | ErrorCode::PermissionDenied
+    ) {
         return ProviderError::with_detail(error.code, text("error.factory.key-invalid"));
     }
     let message = format!(
@@ -250,7 +274,12 @@ fn auth_error(error: ProviderError) -> ProviderError {
     ProviderError::with_detail(error.code, message)
 }
 
-fn factory_get(url: &str, headers: &[(&'static str, String)], key: &str, timeout: Duration) -> Result<Value, ProviderError> {
+fn factory_get(
+    url: &str,
+    headers: &[(&'static str, String)],
+    key: &str,
+    timeout: Duration,
+) -> Result<Value, ProviderError> {
     let refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let response = get_raw(url, &refs, timeout).map_err(|e| {
         if e.code == ErrorCode::NetworkError || e.code == ErrorCode::NetworkTimeout {
@@ -277,7 +306,11 @@ impl Provider for FactoryProvider {
     fn query(&self, ctx: &QueryContext<'_>) -> Result<Snapshot, ProviderError> {
         ctx.require(&INFO)?;
         let key = ctx.field("API_KEY");
-        let base = ctx.endpoints.base("https://api.factory.ai").trim_end_matches('/').to_string();
+        let base = ctx
+            .endpoints
+            .base("https://api.factory.ai")
+            .trim_end_matches('/')
+            .to_string();
         let timeout = ctx.timeout.max(Duration::from_secs(30));
         let headers = auth_headers(key)?;
         let auth = factory_get(&format!("{base}/api/app/auth/me"), &headers, key, timeout)?;
@@ -286,7 +319,12 @@ impl Provider for FactoryProvider {
         let now_secs = now();
         let mut stats = Vec::new();
         let mut windows = Vec::new();
-        if let Ok(billing) = factory_get(&format!("{base}/api/billing/limits"), &headers, key, timeout) {
+        if let Ok(billing) = factory_get(
+            &format!("{base}/api/billing/limits"),
+            &headers,
+            key,
+            timeout,
+        ) {
             if factory_bool(field(&billing, &["usesTokenRateLimitsBilling"])) == Some(true) {
                 windows = limit_windows(&billing, now_secs);
             }
@@ -304,7 +342,9 @@ impl Provider for FactoryProvider {
                 usage_url.push_str(&format!("&userId={user}"));
             }
             let usage = factory_get(&usage_url, &headers, key, timeout)?;
-            let usage_data = field(&usage, &["usage"]).filter(|u| u.is_object()).unwrap_or(&usage);
+            let usage_data = field(&usage, &["usage"])
+                .filter(|u| u.is_object())
+                .unwrap_or(&usage);
             windows = usage_windows(usage_data);
         }
         if windows.is_empty() {
@@ -348,13 +388,19 @@ mod tests {
     #[test]
     fn auth_headers_handle_key_cookie_and_bearer() {
         let h = auth_headers("fk-abc").unwrap();
-        assert!(h.iter().any(|(k, v)| *k == "Authorization" && v == "Bearer fk-abc"));
+        assert!(h
+            .iter()
+            .any(|(k, v)| *k == "Authorization" && v == "Bearer fk-abc"));
         let h = auth_headers("Cookie: a=1;\n b=2").unwrap();
         assert!(h.iter().any(|(k, v)| *k == "Cookie" && v == "a=1; b=2"));
         let h = auth_headers("Bearer xyz").unwrap();
-        assert!(h.iter().any(|(k, v)| *k == "Authorization" && v == "Bearer xyz"));
+        assert!(h
+            .iter()
+            .any(|(k, v)| *k == "Authorization" && v == "Bearer xyz"));
         let h = auth_headers("plain").unwrap();
-        assert!(h.iter().any(|(k, v)| *k == "Authorization" && v == "Bearer plain"));
+        assert!(h
+            .iter()
+            .any(|(k, v)| *k == "Authorization" && v == "Bearer plain"));
         assert!(auth_headers("  ").is_err());
         assert!(auth_headers("cookie:  ").is_err());
     }
@@ -407,7 +453,10 @@ mod tests {
         let windows = usage_windows(&usage);
         assert_eq!(windows.len(), 2);
         assert_eq!(windows[0].key, "standard");
-        assert_eq!(windows[0].used_percent, 25.0, "usedRatio=0 contradiction falls back to tokens");
+        assert_eq!(
+            windows[0].used_percent, 25.0,
+            "usedRatio=0 contradiction falls back to tokens"
+        );
         assert_eq!(windows[0].detail, "250 / 1000 tokens");
         assert_eq!(windows[1].used_percent, 85.0);
         assert_eq!(windows[1].label, "高级 Token");

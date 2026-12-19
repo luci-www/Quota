@@ -1,8 +1,4 @@
 .venv/
-pet_host/bin/
-pet_host/obj/
-third_party/VPet/**/bin/
-third_party/VPet/**/obj/
 .venv-build/
 .venv-stale-*/
 __pycache__/
@@ -13,7 +9,14 @@ __pycache__/
 .claude/
 .codex/
 .env
-.env.local
+.env.*
+*.pem
+*.key
+*.pfx
+*.cer
+*.crt
+quota.json
+tokenmeter-v2.json
 
 config.py
 .test-appdata/
