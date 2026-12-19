@@ -28,6 +28,8 @@ fn site(id: &str) -> Result<Site, String> {
                 "tencent.com",
                 "weixin.com",
                 "codebuddy.cn",
+                // 腾讯滑块验证码（ca.turing.captcha.qcloud.com）等静态资源
+                "qcloud.com",
             ],
         }),
         "deepseek" => Ok(Site {
@@ -76,7 +78,15 @@ pub async fn start_login(app: AppHandle, provider: String) -> Result<(), String>
     .user_agent(AGENT)
     .devtools(false)
     .on_navigation(move |url| allowed(url, domains))
-    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+    // WorkBuddy 等平台的第三方登录（微信/QQ/企业微信）会在 window.open 弹窗里完成，
+    // 只放行同站点白名单内的弹窗，其余一律拒绝。
+    .on_new_window(move |url, _| {
+        if allowed(&url, domains) {
+            tauri::webview::NewWindowResponse::Allow
+        } else {
+            tauri::webview::NewWindowResponse::Deny
+        }
+    })
     .build()
     .map_err(|_| "无法创建独立登录窗口")?;
     let dir = std::sync::Mutex::new(Some(dir));
@@ -207,20 +217,36 @@ pub async fn finish_login(
     let window = app.get_webview_window(&label).ok_or("请重新打开登录窗口")?;
     let destination: Url = site.usage.parse().map_err(|_| "登录地址无效")?;
     let page = window.url().map_err(|_| "登录页不可用")?;
-    if page.origin() != destination.origin() {
+    // 登录过程可能短暂停留在第三方 SSO 页面，只要求仍在白名单域名内；
+    // 会话是否有效由随后的余额接口验证决定。
+    if !allowed(&page, site.domains) {
         return Err("请先在独立窗口完成平台登录".into());
     }
     // 仅在用户点击完成后使用本次登录的同源会话验证余额。只把验证结果返回面板。
-    let cookies = window
-        .cookies_for_url(destination)
-        .map_err(|_| "无法获取本次会话")?;
-    let cookie = cookies
-        .iter()
-        .map(|c| format!("{}={}", c.name(), c.value()))
+    // 同时收集接口路径、用量页与站点根路径的 Cookie，避免会话 Cookie 的 Path
+    // 不覆盖接口路径导致漏带。
+    let dashboard = site.dashboard.parse::<Url>().map_err(|_| "登录地址无效")?;
+    let root = format!("{}://{}", dashboard.scheme(), dashboard.host_str().unwrap_or_default())
+        .parse::<Url>()
+        .map_err(|_| "登录地址无效")?;
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for target in [&destination, &dashboard, &root] {
+        let cookies = window
+            .cookies_for_url(target.clone())
+            .map_err(|_| "无法获取本次会话")?;
+        for c in cookies {
+            if !pairs.iter().any(|(name, _)| name == c.name()) {
+                pairs.push((c.name().to_string(), c.value().to_string()));
+            }
+        }
+    }
+    let cookie = pairs
+        .into_iter()
+        .map(|(name, value)| format!("{name}={value}"))
         .collect::<Vec<_>>()
         .join("; ");
     if cookie.is_empty() {
-        return Err("请先在独立窗口完成平台登录".into());
+        return Err("未获取到平台登录凭据，请在独立登录窗口中完成登录（支持微信/QQ/手机号），再回来点“验证并保存”".into());
     }
     let mut fields = BTreeMap::from([("COOKIE".into(), cookie)]);
     if provider == "workbuddy" {
@@ -243,10 +269,20 @@ pub async fn finish_login(
     }
     let check = fields.clone();
     let kind = provider.clone();
-    tauri::async_runtime::spawn_blocking(move || Source::verify(&kind, check))
+    let verified = tauri::async_runtime::spawn_blocking(move || Source::verify(&kind, check))
         .await
-        .map_err(|_| "验证线程已中断")?
-        .map_err(|e| format!("会话验证未通过（{e}），请检查登录或手动填写"))?;
+        .map_err(|_| "验证线程已中断".to_string())?;
+    if let Err(code) = verified {
+        return Err(match code {
+            "AUTH_EXPIRED" => {
+                "登录会话无效或已过期，请在独立登录窗口中重新登录后再点“验证并保存”".to_string()
+            }
+            "NOT_CONFIGURED" => {
+                "未获取到平台登录凭据，请先在独立登录窗口中完成登录".to_string()
+            }
+            other => format!("会话验证未通过（{other}），请检查登录或手动填写"),
+        });
+    }
     if app.get_webview_window(&label).is_none() {
         return Err("登录已取消".into());
     }
@@ -300,6 +336,28 @@ pub async fn test_connection(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workbuddy_login_allows_tencent_sso_and_captcha_domains() {
+        let s = site("workbuddy").unwrap();
+        for url in [
+            "https://www.workbuddy.cn/login?platform=usercenter",
+            "https://sso.codebuddy.cn/login",
+            "https://account.tencent.com/oauth2/authorize",
+            "https://graph.qq.com/oauth2.0/authorize",
+            "https://open.weixin.qq.com/connect/qrconnect",
+            "https://login.work.weixin.qq.com/wwlogin/sso/login",
+            "https://ca.turing.captcha.qcloud.com/",
+        ] {
+            assert!(allowed(&url.parse().unwrap(), s.domains), "{url}");
+        }
+        for url in [
+            "https://evil.example.com",
+            "http://www.workbuddy.cn/login",
+            "https://workbuddy.cn.evil.com/",
+        ] {
+            assert!(!allowed(&url.parse().unwrap(), s.domains), "{url}");
+        }
+    }
     #[test]
     fn only_trusted_first_party_navigation() {
         let d = site("mimo").unwrap().domains;

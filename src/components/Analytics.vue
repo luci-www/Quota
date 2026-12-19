@@ -201,6 +201,18 @@ const modelNames = computed(() =>
     : [],
 )
 const palette = ['var(--accent)', '#28b080', '#ec8441', '#9156cc', '#d96482', '#4097b4']
+// 本机 CLI 支持清单：即使某来源当前没有日志，也让用户看到它已被支持。
+const cliCoverage = computed(() =>
+  Object.entries(local)
+    .filter(([k]) => k !== 'zcode')
+    .map(([id, label]) => {
+      const providerTotals = report.value?.by_provider?.[id]
+      const total = providerTotals?.total || 0
+      return { id, label, total }
+    })
+    .sort((a, b) => b.total - a.total),
+)
+const cliActive = computed(() => cliCoverage.value.filter((c) => c.total > 0).length)
 function recordTime(stamp: number) {
   return new Date(stamp).toLocaleString(document.documentElement.lang, {
     month: '2-digit',
@@ -280,6 +292,25 @@ function restore() {
           {{ t(String(label)) }}
         </option>
       </select>
+    </div>
+    <div class="cli-coverage">
+      <div class="between">
+        <small>{{ t('已支持的本机 CLI 来源') }} · {{ cliActive }}/{{ cliCoverage.length }} {{ t('有数据') }}</small>
+        <button class="link" v-if="filter.provider" @click="filter.provider = ''; resetSource()">{{ t('全部平台') }}</button>
+      </div>
+      <div class="cli-chips">
+        <button
+          v-for="c in cliCoverage"
+          :key="c.id"
+          class="cli-chip"
+          :class="{ on: c.total > 0, selected: filter.provider === c.id }"
+          :title="c.total > 0 ? `${c.label}: ${tokens(c.total)} Tokens` : `${c.label}: ${t('暂未发现本机日志')}`"
+          @click="filter.provider = filter.provider === c.id ? '' : c.id; resetSource()"
+        >
+          <i></i>{{ c.label }}
+          <em v-if="c.total > 0">{{ tokens(c.total) }}</em>
+        </button>
+      </div>
     </div>
     <div class="row" v-if="detail">
       <span>{{ detail }}</span
@@ -531,6 +562,50 @@ function restore() {
 }
 .analytics input[type='search'] {
   height: 35px;
+}
+.cli-coverage {
+  display: grid;
+  gap: 6px;
+  margin: 2px 0 4px;
+}
+.cli-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.cli-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  border: 1px solid transparent;
+}
+.cli-chip i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 22%, transparent);
+}
+.cli-chip.on {
+  color: var(--text);
+}
+.cli-chip.on i {
+  background: #28b080;
+  box-shadow: 0 0 6px #28b080;
+}
+.cli-chip.selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.cli-chip em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--muted);
 }
 .local-legend {
   overflow: auto;

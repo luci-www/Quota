@@ -15,6 +15,7 @@ pub mod provider_alibaba_coding;
 pub mod provider_browser;
 pub mod provider_chutes;
 pub mod provider_clinepass;
+pub mod provider_cn_browser;
 pub mod provider_codebuff;
 pub mod provider_commandcode;
 pub mod provider_copilot;

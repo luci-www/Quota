@@ -76,17 +76,21 @@ fn qwen(source: &mut Source, record: &Value) -> Option<()> {
 }
 
 /// Qoder CN CLI：Anthropic Messages 风格（`type=assistant`，`message.usage`，input 不含缓存分项）。
+/// 本机实测 assistant 行的 usage 常为全 0，真正的消耗记录在
+/// `type=system / subtype=compact_boundary / compactUsage`（上下文压缩请求）里。
 fn qoder(source: &mut Source, record: &Value) -> Option<()> {
-    if text(&record["type"]) != "assistant" {
+    let msg = &record["message"];
+    let compact = text(&record["type"]) == "system" && record["compactUsage"].is_object();
+    if !compact && text(&record["type"]) != "assistant" {
         return Some(());
     }
-    let msg = &record["message"];
-    if !msg["usage"].is_object() {
+    let usage = if compact { &record["compactUsage"] } else { &msg["usage"] };
+    if !usage.is_object() {
         return Some(());
     }
     let at = ms_from_any(&record["timestamp"])?;
     let [raw_input, output, read, write] = counts(
-        &msg["usage"],
+        usage,
         [
             "input_tokens",
             "output_tokens",
@@ -100,11 +104,17 @@ fn qoder(source: &mut Source, record: &Value) -> Option<()> {
         return Some(());
     }
     let session = non_empty(record, &["sessionId"]);
+    let model = if compact {
+        let m = non_empty(&record["compactMetadata"], &["model"]);
+        if m.is_empty() { "context-compact" } else { m }
+    } else {
+        text(&msg["model"])
+    };
     let row = Row {
         session_tag: session_tag(session),
         provider: "qoder-cn".into(),
         project: project(non_empty(record, &["cwd"])),
-        model: text(&msg["model"]).into(),
+        model: model.into(),
         at,
         input,
         output,
@@ -114,15 +124,14 @@ fn qoder(source: &mut Source, record: &Value) -> Option<()> {
         duration: None,
         first: None,
     };
-    let id = non_empty(msg, &["id"])
-        .to_owned();
-    let id = if id.is_empty() {
+    let id = if compact {
         non_empty(record, &["uuid"]).to_owned()
     } else {
-        id
+        let id = non_empty(msg, &["id"]).to_owned();
+        if id.is_empty() { non_empty(record, &["uuid"]).to_owned() } else { id }
     };
     let id = if id.is_empty() {
-        format!("{}:{}", session, at)
+        format!("{}:{}:compact", session, at)
     } else {
         id
     };
@@ -390,6 +399,16 @@ mod tests {
         // 非 assistant 行忽略
         record(&mut source, "qoder-cn", &json!({"type":"user","message":{"usage":{"input_tokens":1,"output_tokens":1}}})).unwrap();
         assert_eq!(rows(&source).len(), 1);
+        // 本机真实格式：assistant usage 全 0，context compact 的 compactUsage 才是有效消耗
+        let compact = json!({"type":"system","uuid":"sys_1","subtype":"compact_boundary","timestamp":"2026-12-17T11:21:27.564Z",
+            "cwd":"C:\\work\\demo","sessionId":"q2",
+            "compactUsage":{"input_tokens":168098,"output_tokens":8138,"cache_creation_input_tokens":0,"cache_read_input_tokens":166959}});
+        record(&mut source, "qoder-cn", &compact).unwrap();
+        let list = rows(&source);
+        assert_eq!(list.len(), 2);
+        let c = list.iter().find(|r| r.model == "context-compact").expect("compact row");
+        assert_eq!((c.input, c.output, c.read, c.total), (335057, 8138, 166959, 343195));
+        assert_eq!((c.provider.as_str(), c.project.as_str()), ("qoder-cn", "demo"));
     }
 
     #[test]

@@ -116,6 +116,10 @@ pub fn login_url(id: &str) -> Option<&'static str> {
         "claude-web" => Some(crate::quota::provider_browser::CLAUDE_LOGIN_URL),
         "codex-web" => Some(crate::quota::provider_browser::CODEX_LOGIN_URL),
         "cursor-web" => Some(crate::quota::provider_browser::CURSOR_LOGIN_URL),
+        "trae-cn" => Some(crate::quota::provider_cn_browser::TRAE_CN_LOGIN_URL),
+        "qoder-cn" => Some(crate::quota::provider_cn_browser::QODER_CN_LOGIN_URL),
+        "doubao" => Some(crate::quota::provider_cn_browser::DOUBAO_LOGIN_URL),
+        "doubao-work" => Some(crate::quota::provider_cn_browser::DOUBAO_WORK_LOGIN_URL),
         _ => None,
     }
 }
@@ -141,6 +145,8 @@ mod tests {
             "custom",
             "devin",
             "devpass",
+            "doubao",
+            "doubao-work",
             "factory",
             "grok",
             "ibmbob",
@@ -151,14 +157,16 @@ mod tests {
             "opencode",
             "opendesign",
             "openrouter",
+            "qoder-cn",
             "qwen-cloud",
             "synthetic",
+            "trae-cn",
             "warp",
             "zai",
         ] {
             assert!(ids.contains(&expected), "missing provider {expected}; ids = {ids:?}");
         }
-        assert_eq!(ids.len(), 26);
+        assert_eq!(ids.len(), 30);
         // 展示名 / 说明经过语言包翻译（没有残留 provider.* key）
         for p in &all {
             assert!(!p.name.starts_with("provider."), "untranslated name for {}", p.id);
@@ -174,6 +182,10 @@ mod tests {
         assert!(custom.fields[0].multiline);
         assert_eq!(catalog_entry("claude-web").unwrap().credential, "browser_session");
         assert_eq!(login_url("cursor-web"), Some("https://cursor.com/dashboard"));
+        assert_eq!(login_url("trae-cn"), Some("https://www.trae.cn/usage"));
+        assert_eq!(login_url("qoder-cn"), Some("https://qoder.cn/account/usage"));
+        assert_eq!(login_url("doubao"), Some("https://www.doubao.com/chat/"));
+        assert_eq!(login_url("doubao-work"), Some("https://www.doubao.com/work/"));
         assert_eq!(login_url("openrouter"), None);
         assert!(is_quota_provider("openrouter"));
         assert!(!is_quota_provider("codex"));

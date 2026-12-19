@@ -314,6 +314,7 @@ async function launch(page: Page, floating = false) {
                   },
                 ],
                 by_model: { sample: total },
+                by_provider: { codex: total },
                 by_project: { notes: total },
                 minutes: { 0: total },
               }
@@ -1297,7 +1298,62 @@ test('connection verification and isolated sign in', async ({ page }, info) => {
   await expect(page.getByText('验证并保存', { exact: true })).toBeVisible()
   await page.getByText('手动填写', { exact: true }).click()
   await page.getByText('测试连接', { exact: true }).click()
+  await expect(
+    page.getByText('请先点击“浏览器授权…”完成平台登录，再点“验证并保存”；也可手动填写 Cookie。', {
+      exact: true,
+    }),
+  ).toBeVisible()
+  await page.getByLabel('Cookie', { exact: true }).fill('session=abc')
+  await page.getByText('测试连接', { exact: true }).click()
   await expect(page.getByText('验证通过', { exact: true })).toBeVisible()
+  expect(issues).toEqual([])
+})
+test('WorkBuddy 需要先完成浏览器登录再验证，空凭据给出明确指引', async ({ page }) => {
+  const issues = await launch(page)
+  await page.keyboard.press('Control+k')
+  await page.locator('.provider-entry .identity').filter({ hasText: 'WorkBuddy' }).click()
+  await page.getByText('测试连接', { exact: true }).click()
+  await expect(
+    page.getByText('请先点击“浏览器授权…”完成平台登录，再点“验证并保存”；也可手动填写 Cookie。', {
+      exact: true,
+    }),
+  ).toBeVisible()
+  await page.getByText('浏览器授权…', { exact: true }).click()
+  await expect(
+    page.getByText('请在独立登录窗口中完成登录，然后点“验证并保存”。', { exact: true }),
+  ).toBeVisible()
+  await page.getByText('验证并保存', { exact: true }).click()
+  await expect.poll(() => page.evaluate(() => (window as any).savedLogin)).toBe('workbuddy')
+  expect(issues).toEqual([])
+})
+test('主面板背景粒子与全部本机 CLI 来源清单可见', async ({ page }, info) => {
+  const issues = await launch(page)
+  const particles = page.locator('.frame > canvas.particles')
+  await expect(particles).toBeVisible()
+  await expect.poll(() => particles.getAttribute('data-particles')).not.toBeNull()
+  expect(Number(await particles.getAttribute('data-particles'))).toBeGreaterThanOrEqual(18)
+  await page.getByTitle('切换视图').click()
+  await page.getByText('本机统计').click()
+  const coverage = page.locator('.cli-coverage')
+  await expect(coverage).toBeVisible()
+  await expect(coverage).toContainText('1/15 有数据')
+  await expect(coverage.locator('.cli-chip')).toHaveCount(15)
+  for (const name of [
+    'Qwen Code',
+    'Qoder CN CLI',
+    'Kimi Code CLI',
+    'MiniMax Code CLI',
+    'MiMo Code',
+    'DeepSeek Harness',
+    'ZCode CLI',
+    'CodeBuddy Code',
+    'TRAE CLI',
+    '豆包 CLI',
+    'Deep Code',
+  ]) {
+    await expect(coverage).toContainText(name)
+  }
+  await page.screenshot({ path: info.outputPath('cli-coverage.png') })
   expect(issues).toEqual([])
 })
 test('悬浮球和细环各自保留位置，展开面板并切换样式时不串位', async ({ page }) => {

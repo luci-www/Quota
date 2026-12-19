@@ -278,7 +278,7 @@ async function install() {
     </section>
     <section class="card">
       <h2>Quota</h2>
-      <p>{{ t('本地优先的 Windows 用量与额度面板：29 家在线额度源、16 家本机 CLI 统计与可选的 WPF 桌宠扩展。') }}</p>
+      <p>{{ t('本地优先的 Windows 用量与额度面板：30 家在线额度源、16 家本机 CLI 统计与可选的 WPF 桌宠扩展。') }}</p>
     </section>
   </template>
   <div v-if="busy" class="toast row">

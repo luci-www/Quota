@@ -142,6 +142,8 @@ pub struct Report {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     activity: Vec<ActivityRow>,
     grouped: BTreeMap<String, BTreeMap<String, Totals>>,
+    /// 当前筛选条件下各日志来源的汇总，供统计页展示全部本机 CLI 来源覆盖率。
+    by_provider: BTreeMap<String, Totals>,
     eligible_input: u64,
     eligible_read: u64,
     records: Vec<Row>,
@@ -270,6 +272,11 @@ fn summarize(scanner: &Scanner, filter: &Filter) -> Report {
                 .or_default()
                 .add(row, cost);
         }
+        report
+            .by_provider
+            .entry(row.provider.clone())
+            .or_default()
+            .add(row, cost);
         report
             .by_model
             .entry(row.model.clone())

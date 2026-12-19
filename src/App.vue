@@ -43,6 +43,7 @@ import Connections from './components/Connections.vue'
 import Settings from './components/Settings.vue'
 import Analytics from './components/Analytics.vue'
 import Billing from './components/Billing.vue'
+import Particles from './components/Particles.vue'
 
 const win = getCurrentWindow()
 const picker = ref<InstanceType<typeof Connections>>()
@@ -322,6 +323,7 @@ onMounted(async () => {
       }
     "
   >
+    <Particles class="panel-particles" />
     <header class="titlebar row">
       <template v-if="page === 'overview'">
         <div class="chip-row row">

@@ -76,8 +76,16 @@ async function signIn() {
     if (run === generation) saving.value = false
   }
 }
+const missingBrowserCredential = () =>
+  ['workbuddy', 'mimo'].includes(provider.value) &&
+  !current.value &&
+  !fields.value.COOKIE?.trim()
 async function verify() {
   failure.value = ''
+  if (missingBrowserCredential()) {
+    failure.value = t('请先点击“浏览器授权…”完成平台登录，再点“验证并保存”；也可手动填写 Cookie。')
+    return
+  }
   saving.value = true
   const run = ++generation
   try {
@@ -144,7 +152,7 @@ const hints: Record<string, string> = {
   antigravity:
     '桌面版未运行时，可通过已登录的 Antigravity CLI（agy）独立查询额度。也可指定用量快照或 Magpie 账号。',
   deepseek: '仅查余额可使用官方 API Key。查询消费摘要需要平台授权。',
-  workbuddy: '请使用同一次登录的 Cookie 和浏览器标识。',
+  workbuddy: '点击“浏览器授权…”，在弹出的独立登录窗口完成 WorkBuddy 登录后，回到这里点“验证并保存”。',
   mimo: '请填写小米 MiMo 平台 Cookie。已包含 api-platform_ph 时可留空第二项。',
   openai: '登录后选择组织，等待账单页显示余额，再回来验证并保存。也可手动填写两项凭据。',
   nayuto: '使用你自己的 NayutoAI 平台授权。',
@@ -322,6 +330,10 @@ async function browse(k: string) {
 }
 async function submit() {
   if (saving.value || signingIn.value) return
+  if (missingBrowserCredential()) {
+    failure.value = t('请先点击“浏览器授权…”完成平台登录，再点“验证并保存”；也可手动填写 Cookie。')
+    return
+  }
   if (provider.value === 'openai' && !verified.value) {
     await verify()
     if (!verified.value) return
@@ -548,7 +560,7 @@ defineExpose({ open, edit, visible, cancel, close })
         <button type="button" class="link" @click="closeQuotaPage">← {{ t('返回连接') }}</button>
         <b class="push">{{ t('扩展额度源') }} · {{ catalog.length }}</b>
       </div>
-      <p>{{ t('内置 QuotaPanel 的 29 家平台接口：API Key、控制台 Cookie、浏览器登录窗口与自定义 JSON 映射。凭据存入 Windows 凭据管理器。') }}</p>
+      <p>{{ t('内置 QuotaPanel 的 30 家平台接口：API Key、控制台 Cookie、浏览器登录窗口与自定义 JSON 映射。凭据存入 Windows 凭据管理器。') }}</p>
       <input v-model="quotaQuery" :placeholder="t('搜索平台名称或说明')" />
     </section>
     <section class="card quota-list">
@@ -759,7 +771,15 @@ defineExpose({ open, edit, visible, cancel, close })
               (['mimo', 'workbuddy'].includes(provider) && k === 'COOKIE')
             "
           >
-            <small>{{ t(signingIn ? '登录后，在此验证并保存本次会话。' : hints[provider]) }}</small>
+            <small>{{
+              t(
+                signingIn
+                  ? provider === 'openai'
+                    ? '登录后，在此验证并保存本次会话。'
+                    : '请在独立登录窗口中完成登录，然后点“验证并保存”。'
+                  : hints[provider],
+              )
+            }}</small>
             <button type="button" class="outline" :disabled="saving" @click="signIn">
               {{ t(signingIn ? '验证并保存' : '浏览器授权…') }}
             </button>

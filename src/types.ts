@@ -164,6 +164,7 @@ export interface Report {
   models: string[]
   totals: Totals
   by_model: Record<string, Totals>
+  by_provider?: Record<string, Totals>
   by_project: Record<string, Totals>
   daily: Record<string, Totals>
   minutes: Record<string, Totals>
