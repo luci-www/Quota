@@ -11,11 +11,12 @@
 
 把 30+ 家 AI 编程平台的额度和用量汇到一个常驻桌面面板：CLI 日志、浏览器会话（CDP）、API Key、多账号，不用开浏览器标签页就能随时看到。
 
-<img src="assets/screenshots/desktop-app.jpg" alt="桌面上的 Quota" width="720"/>
+<img src="assets/screenshots/screenshot-1.png" alt="桌面上的 Quota" width="720"/>
+<img src="assets/screenshots/screenshot-2.png" alt="桌面上的 Quota 面板" width="460"/>
+<img src="assets/screenshots/screenshot-3.png" alt="桌面上的 Quota 详情" width="460"/>
 
 *桌面层浮窗——位于普通窗口之下，在桌面可见时浮现。*
 
-<img src="assets/screenshots/panel.png" alt="Quota 面板" width="460"/>
 
 ---
 

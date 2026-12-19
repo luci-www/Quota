@@ -11,11 +11,12 @@
 
 Monitor the quota and usage of 30+ AI coding providers in a single always-on desktop panel — CLI logs, browser sessions (CDP), API keys and accounts, right on your desktop without opening a browser tab.
 
-<img src="assets/screenshots/desktop-app.jpg" alt="Quota on the desktop" width="720"/>
+<img src="assets/screenshots/screenshot-1.png" alt="Quota on the desktop" width="720"/>
+<img src="assets/screenshots/screenshot-2.png" alt="Quota on the desktop 面板" width="460"/>
+<img src="assets/screenshots/screenshot-3.png" alt="Quota on the desktop 详情" width="460"/>
 
 *Desktop-layer floating panel — sits below normal windows, visible when you view the desktop.*
 
-<img src="assets/screenshots/panel.png" alt="Quota panel" width="460"/>
 
 ---
 
