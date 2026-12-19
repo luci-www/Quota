@@ -204,7 +204,7 @@ pub async fn test_connection(
     provider: String,
     fields: BTreeMap<String, String>,
 ) -> Result<(), String> {
-    if !settings::PROVIDERS.contains(&provider.as_str()) {
+    if !settings::is_known_provider(&provider) {
         return Err("NOT_CONFIGURED".into());
     }
     let previous = store

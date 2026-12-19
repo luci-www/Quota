@@ -5,6 +5,8 @@
 #![allow(dead_code)]
 
 pub mod browser;
+pub mod commands;
+pub mod history;
 pub mod http;
 pub mod i18n;
 pub mod migrations;
@@ -34,6 +36,7 @@ pub mod provider_synthetic;
 pub mod provider_warp;
 pub mod provider_zai;
 pub mod redact;
+pub mod runtime;
 pub mod types;
 pub mod util;
 pub mod webhook;

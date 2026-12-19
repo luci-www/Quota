@@ -11,6 +11,7 @@ use tauri::{AppHandle, Emitter, State};
 
 type Values = BTreeMap<String, String>;
 pub type Shared = Arc<Store>;
+/// TokenMeter 旧版 9 家（本机登录 / 平台接口的既有实现）。
 pub const PROVIDERS: [&str; 9] = [
     "codex",
     "claude",
@@ -22,6 +23,35 @@ pub const PROVIDERS: [&str; 9] = [
     "openai",
     "workbuddy",
 ];
+
+/// Quota 新增 provider（M2，移植自 QuotaPanel）：不在旧 9 家清单里的内置 provider。
+pub fn quota_provider(provider: &str) -> Option<crate::quota::provider::ProviderInfo> {
+    if PROVIDERS.contains(&provider) {
+        return None;
+    }
+    crate::quota::runtime::registry().get(provider).map(|p| p.info())
+}
+
+/// 某 provider 的敏感字段名列表（旧 9 家 + Quota 新增 provider 统一入口）。
+pub fn secret_field_names(provider: &str) -> Vec<&'static str> {
+    if let Some(info) = quota_provider(provider) {
+        return info.secret_fields().map(|f| f.name).collect();
+    }
+    secret_fields(provider).to_vec()
+}
+
+/// 某 provider 的公开字段名列表（旧 9 家 + Quota 新增 provider 统一入口）。
+pub fn public_field_names(provider: &str) -> Vec<&'static str> {
+    if let Some(info) = quota_provider(provider) {
+        return info.public_fields().map(|f| f.name).collect();
+    }
+    public_fields(provider).to_vec()
+}
+
+/// 是否已知平台（旧 9 家或 Quota 新增 provider）。
+pub fn is_known_provider(provider: &str) -> bool {
+    PROVIDERS.contains(&provider) || quota_provider(provider).is_some()
+}
 
 fn secret_fields(provider: &str) -> &'static [&'static str] {
     match provider {
@@ -88,6 +118,16 @@ impl Account {
     }
     pub fn values(&self) -> Values {
         let mut fields = self.fields.clone();
+        if let Some(info) = quota_provider(&self.provider) {
+            if !self.legacy {
+                for field in info.secret_fields() {
+                    if let Some(secret) = vault::quota::read(&self.id, &self.revision, field.name) {
+                        fields.insert(field.name.into(), secret);
+                    }
+                }
+            }
+            return fields;
+        }
         for &field in secret_fields(&self.provider) {
             if let Some(secret) = vault::read(&self.credential_key(field)) {
                 fields.insert(field.into(), secret);
@@ -96,6 +136,14 @@ impl Account {
         fields
     }
     fn cleanup(&self, app: &AppHandle) {
+        if let Some(info) = quota_provider(&self.provider) {
+            if !self.legacy {
+                for field in info.secret_fields() {
+                    vault::quota::delete(&self.id, &self.revision, field.name);
+                }
+            }
+            return;
+        }
         if let Some(profile) = self.fields.get("OPENAI_PROFILE") {
             crate::login::openai::discard_unused(app, profile);
         }
@@ -155,6 +203,12 @@ pub struct Prefs {
     pub pet_preview: bool,
     pub pet_show_ball: bool,
     pub pets: Vec<String>,
+    /// M2：Webhook 提醒配置（对应 QuotaPanel `AlertOptions`）。
+    pub webhook_enabled: bool,
+    pub webhook_url: String,
+    pub webhook_threshold: String,
+    pub webhook_content_type: String,
+    pub webhook_body: String,
     pub roots: BTreeMap<String, PathBuf>,
 }
 impl Default for Prefs {
@@ -212,6 +266,11 @@ impl Default for Prefs {
             pet_preview: false,
             pet_show_ball: false,
             pets: Vec::new(),
+            webhook_enabled: false,
+            webhook_url: String::new(),
+            webhook_threshold: "warning".into(),
+            webhook_content_type: "application/json".into(),
+            webhook_body: String::new(),
             roots: BTreeMap::from([
                 ("codex".into(), root("CODEX_HOME", ".codex")),
                 ("claude".into(), root("CLAUDE_CONFIG_DIR", ".claude")),
@@ -668,7 +727,29 @@ pub fn save_preferences(app: AppHandle, store: State<Shared>, patch: Value) -> R
             }
             v[key] = value.clone();
         }
-        let p: Prefs = serde_json::from_value(v).map_err(|_| "设置格式无效")?;
+        let mut p: Prefs = serde_json::from_value(v).map_err(|_| "设置格式无效")?;
+        // Webhook 配置归一化与校验（M2-05）。
+        let webhook = crate::quota::webhook::normalize_options(crate::quota::webhook::AlertOptions {
+            enabled: p.webhook_enabled,
+            url: p.webhook_url.clone(),
+            threshold: p.webhook_threshold.clone(),
+            content_type: p.webhook_content_type.clone(),
+            body_template: p.webhook_body.clone(),
+        });
+        p.webhook_url = webhook.url.clone();
+        p.webhook_threshold = webhook.threshold.clone();
+        p.webhook_content_type = webhook.content_type.clone();
+        if p.webhook_body.chars().count() > 16 * 1024 || p.webhook_url.chars().count() > 2048 {
+            return Err("Webhook 配置过长".into());
+        }
+        if p.webhook_enabled {
+            if p.webhook_url.is_empty() {
+                return Err(crate::quota::i18n::text("error.quota.alert.url-required"));
+            }
+            if let Err(error) = crate::quota::webhook::validate_webhook_url(&p.webhook_url) {
+                return Err(error);
+            }
+        }
         if !p.pricing.valid()
             || p.pets.len() > 36
             || p.pets
@@ -748,9 +829,10 @@ pub fn save_connection(
     fields: Values,
     pinned: Option<bool>,
 ) -> Result<(), String> {
-    if !PROVIDERS.contains(&provider.as_str()) {
+    if !is_known_provider(&provider) {
         return Err("未知平台".into());
     }
+    let quota_info = quota_provider(&provider);
     let mut created = None;
     let mut previous = None;
     let result = store.update(&app, |config| {
@@ -778,9 +860,10 @@ pub fn save_connection(
             return Err("请先启用多账户".into());
         }
         account.name = name.trim().chars().take(80).collect();
+        let public_names = public_field_names(&provider);
         account.fields = fields
             .iter()
-            .filter(|(k, v)| public_fields(&provider).contains(&k.as_str()) && !v.trim().is_empty())
+            .filter(|(k, v)| public_names.contains(&k.as_str()) && !v.trim().is_empty())
             .map(|(k, v)| (k.clone(), v.trim().into()))
             .collect();
         account.revision = id();
@@ -788,6 +871,37 @@ pub fn save_connection(
         let old = previous.as_ref().map(Account::values).unwrap_or_default();
         created = Some(account.clone());
         // 新版本密钥全部写入成功后才切换公开元数据，保存失败保留上次连接。
+        if let Some(info) = quota_info {
+            if info.credential == crate::quota::types::CredentialKind::BrowserSession {
+                // 浏览器会话类账号没有文本字段，登录态由独立 profile 目录 + CDP 登录窗口维护
+                // （不复用 `profile` 标记：那个字段用于多账户开关门控，这里不需要）。
+            } else {
+                // 合并后的字段必须满足全部必填校验（旧值可沿用）。
+                for spec in info.fields.iter().filter(|f| f.required) {
+                    let merged = fields
+                        .get(spec.name)
+                        .or_else(|| old.get(spec.name))
+                        .map(|s| s.trim())
+                        .unwrap_or_default();
+                    if merged.is_empty() {
+                        return Err(format!("请填写{}", crate::quota::i18n::text(spec.label)));
+                    }
+                }
+                for spec in info.secret_fields() {
+                    if let Some(value) = fields
+                        .get(spec.name)
+                        .or_else(|| old.get(spec.name))
+                        .map(|s| s.trim())
+                        .filter(|v| !v.is_empty())
+                    {
+                        if value.len() > 512 * 1024 {
+                            return Err("凭据过长".into());
+                        }
+                        vault::quota::write(&account.id, &account.revision, spec.name, value)?;
+                    }
+                }
+            }
+        } else {
         for &field in secret_fields(&provider) {
             if provider == "openai" && account.fields.contains_key("OPENAI_PROFILE") {
                 break;
@@ -801,6 +915,7 @@ pub fn save_connection(
                 vault::write(&account.credential_key(field), value)?;
             }
         }
+        }
         if let Some(i) = index {
             // 编辑已有连接不应切换正在查看的平台。
             config.accounts[i] = account
@@ -808,7 +923,16 @@ pub fn save_connection(
             if let Some(pins) = config.prefs.extra_pins.as_mut() {
                 pins.retain(|id| id != &provider);
             }
-            config.prefs.active = account.id.clone();
+            if quota_info.is_none() {
+                config.prefs.active = account.id.clone();
+            } else {
+                // 新接入的扩展额度源不抢占当前正在查看的平台。
+                let mut active = config.prefs.active.clone();
+                if active.is_empty() {
+                    active = account.id.clone();
+                    config.prefs.active = active;
+                }
+            }
             config.accounts.push(account)
         }
         Ok(())
@@ -831,6 +955,11 @@ pub fn remove_connection(app: AppHandle, store: State<Shared>, id: String) -> Re
         Ok(())
     })?;
     if let Some(account) = deleted {
+        if let Some(info) = quota_provider(&account.provider) {
+            if info.credential == crate::quota::types::CredentialKind::BrowserSession {
+                let _ = crate::quota::provider::BrowserRunner::remove(crate::quota::runtime::browser(), &account.id);
+            }
+        }
         account.cleanup(&app)
     }
     Ok(())

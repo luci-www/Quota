@@ -443,6 +443,7 @@ fn main() {
     } else {
         settings::Store::open().expect("无法打开 TokenMeter 设置")
     };
+    crate::quota::runtime::init(store.dir.clone());
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -491,7 +492,14 @@ fn main() {
                 install_update,
                 cancel_download,
                 pet_state,
-                change_pet
+                change_pet,
+                quota::commands::quota_catalog,
+                quota::commands::quota_test_connection,
+                quota::commands::quota_browser_open,
+                quota::commands::quota_browser_complete,
+                quota::commands::quota_browser_state,
+                quota::commands::quota_history,
+                quota::commands::quota_webhook_test
             ];
             move |call: tauri::ipc::Invoke<tauri::Wry>| {
                 // 第三方登录页面不属于本地面板，拒绝它们调用自定义桌面命令。

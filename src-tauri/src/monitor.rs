@@ -347,6 +347,10 @@ fn collect(app: AppHandle, account: Account) {
                     }
                 }
             }
+            // Quota 新增 provider（M2）：写额度历史小时桶 + 状态跃升 Webhook（后台线程发送，不阻塞轮询）。
+            if crate::quota::runtime::is_quota_provider(&account.provider) {
+                record_quota_extras(&app, &store.dir, &account, &data, &config.prefs);
+            }
             if config.prefs.forecast
                 && account.provider == "codex"
                 && !scope.is_empty()
@@ -406,7 +410,7 @@ fn collect(app: AppHandle, account: Account) {
     };
     let delay = match status.error.as_str() {
         "" => base,
-        "AUTH_EXPIRED" | "PERMISSION_DENIED" | "NOT_CONFIGURED" => 900,
+        "AUTH_EXPIRED" | "PERMISSION_DENIED" | "NOT_CONFIGURED" | "HUMAN_VERIFICATION_REQUIRED" => 900,
         _ => base.saturating_mul(1 << job.failures).min(900),
     };
     job.next = Some(Instant::now() + Duration::from_secs(delay));
@@ -427,6 +431,71 @@ fn collect(app: AppHandle, account: Account) {
             notify_account(&app, &account, message.into(), true);
         }
     }
+}
+
+
+/// 把 quto 扩展 provider 的 Reading 转成统一 Snapshot（历史 / Webhook 用）。
+fn quota_snapshot_from_reading(account: &Account, r: &Reading) -> crate::quota::types::Snapshot {
+    use crate::quota::types::{QuotaWindow, Snapshot, Status, WindowStatus};
+    let windows: Vec<QuotaWindow> = r
+        .windows
+        .iter()
+        .map(|w| {
+            let used = (100.0 - w.remaining).clamp(0.0, 100.0);
+            QuotaWindow {
+                key: w.title.clone(),
+                label: w.title.clone(),
+                used_percent: used,
+                status: WindowStatus::normalize(false, used),
+                reset_at: w.reset,
+                minutes: w.minutes,
+                detail: String::new(),
+            }
+        })
+        .collect();
+    let max_used = windows.iter().map(|w| w.used_percent).fold(0.0_f64, f64::max);
+    Snapshot {
+        account_id: account.id.clone(),
+        provider: account.provider.clone(),
+        account_name: account.name.clone(),
+        plan: r.plan.clone(),
+        status: Status::normalize(max_used),
+        windows,
+        updated_at: r.at,
+        ..Default::default()
+    }
+}
+
+/// Quota 扩展 provider 的附加处理：额度历史落库 + Webhook 提醒（后台线程）。
+fn record_quota_extras(app: &AppHandle, dir: &Path, account: &Account, data: &Reading, prefs: &Prefs) {
+    let now = chrono::Utc::now().timestamp();
+    let at = if data.at > 0 { data.at } else { now };
+    let snapshot = quota_snapshot_from_reading(account, data);
+    if let Ok(mut conn) = crate::quota::history::open(dir) {
+        let _ = crate::quota::history::record_history(&mut conn, std::slice::from_ref(&snapshot), at);
+        let _ = crate::quota::history::prune_history(&conn, now, crate::quota::history::HISTORY_RETENTION_SECS);
+    }
+    let opts = crate::quota::webhook::AlertOptions {
+        enabled: prefs.webhook_enabled,
+        url: prefs.webhook_url.clone(),
+        threshold: prefs.webhook_threshold.clone(),
+        content_type: prefs.webhook_content_type.clone(),
+        body_template: prefs.webhook_body.clone(),
+    };
+    if !opts.enabled || opts.url.trim().is_empty() {
+        return;
+    }
+    let handle = app.clone();
+    thread::spawn(move || {
+        for result in crate::quota::runtime::alerter().notify(&opts, &[snapshot]) {
+            match result {
+                Ok(event) => {
+                    let _ = handle.emit_to("main", "quota-webhook", event);
+                }
+                Err(error) => eprintln!("quota webhook: {error}"),
+            }
+        }
+    });
 }
 
 pub fn start(app: AppHandle) {

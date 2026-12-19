@@ -35,6 +35,13 @@ pub struct Reading {
     pub metrics: BTreeMap<String, f64>,
     pub warning: String,
     pub quota_source: String,
+    /// Quota 新增 provider（M2）：快照级状态 `ok` / `warning` / `exceeded`。
+    pub status: String,
+    /// 快照摘要（已翻译）。
+    pub summary: String,
+    /// 余额 / 统计项（`{label,value,muted}`）。
+    pub balances: Vec<crate::quota::types::Stat>,
+    pub stats: Vec<crate::quota::types::Stat>,
 }
 
 pub(crate) fn text(value: &Value) -> &str {
@@ -308,6 +315,8 @@ impl Reading {
 
 pub struct Source {
     provider: String,
+    /// 账号 ID（浏览器会话暂停 / 失效标记用；旧版本机登录 provider 不读）。
+    account_id: String,
     fields: Fields,
     snapshot: Option<Value>,
     pub scope: String,
@@ -521,10 +530,53 @@ impl Source {
         };
         Ok(Self {
             provider: account.provider.clone(),
+            account_id: account.id.clone(),
             fields,
             snapshot,
             scope,
         })
+    }
+
+    /// Quota 新增 provider（M2）：查内置注册表 → 构造 QueryContext → 转成 Reading。
+    fn quota_fetch(&self) -> Result<Reading> {
+        use crate::quota::provider::{BrowserRunner, Endpoints, QueryContext};
+        use crate::quota::types::{CredentialKind, ErrorCode};
+        let registry = crate::quota::runtime::registry();
+        let Some(provider) = registry.get(&self.provider) else {
+            return Err(INVALID);
+        };
+        let info = provider.info();
+        let mut fields = Fields::new();
+        for spec in info.fields {
+            if let Some(v) = self.fields.get(spec.name) {
+                fields.insert(spec.name.to_string(), v.clone());
+            }
+        }
+        let account = crate::quota::types::Account {
+            id: self.account_id.clone(),
+            provider: self.provider.clone(),
+            revision: String::new(),
+            ..Default::default()
+        };
+        let endpoints = Endpoints::default();
+        let browser = crate::quota::runtime::browser();
+        let mut ctx = QueryContext::simple(&account, &fields, &endpoints);
+        ctx.browser = Some(browser as &dyn BrowserRunner);
+        match provider.query(&ctx) {
+            Ok(snapshot) => Ok(reading_from_snapshot(&snapshot, &self.provider)),
+            Err(err) => {
+                if info.credential == CredentialKind::BrowserSession {
+                    match err.code {
+                        ErrorCode::HumanVerificationRequired => {
+                            browser.suspend(&self.account_id, crate::quota::browser::PAUSE_AFTER_CHALLENGE)
+                        }
+                        ErrorCode::AuthExpired => browser.invalidate(&self.account_id),
+                        _ => {}
+                    }
+                }
+                Err(err.code.as_str())
+            }
+        }
     }
     fn client(&self) -> Result<Client> {
         // 复用轮询间的 HTTPS 连接。凭据只在单次请求上设置，不放进共享客户端。
@@ -589,6 +641,9 @@ impl Source {
         q
     }
     pub fn fetch(&self) -> Result<Reading> {
+        if crate::quota::runtime::is_quota_provider(&self.provider) {
+            return self.quota_fetch();
+        }
         let client = self.client()?;
         let f = |key: &str| value(&self.fields, key);
         let token = f("ACCESS_TOKEN");
@@ -865,9 +920,84 @@ fn deepseek(client: &Client, fields: &Fields, r: &mut Reading) -> Result<()> {
     Ok(())
 }
 
+/// Quota `Snapshot` → TokenMeter `Reading`：`used_percent` 换算为 `remaining = 100 - used`。
+pub fn reading_from_snapshot(snapshot: &crate::quota::types::Snapshot, provider: &str) -> Reading {
+    let status = match snapshot.status {
+        crate::quota::types::Status::Ok => "ok",
+        crate::quota::types::Status::Warning => "warning",
+        crate::quota::types::Status::Exceeded => "exceeded",
+    };
+    Reading {
+        at: if snapshot.updated_at > 0 {
+            snapshot.updated_at
+        } else {
+            Utc::now().timestamp()
+        },
+        plan: snapshot.plan.clone(),
+        unlimited: snapshot.unlimited,
+        windows: snapshot
+            .windows
+            .iter()
+            .map(|w| Window {
+                title: if w.label.trim().is_empty() {
+                    w.key.clone()
+                } else {
+                    w.label.clone()
+                },
+                remaining: w.remaining_percent(),
+                reset: w.reset_at.filter(|v| *v > 0),
+                minutes: w.minutes,
+                remaining_history: Vec::new(),
+            })
+            .collect(),
+        balance: snapshot.balance,
+        currency: snapshot.currency.clone(),
+        metrics: snapshot.metrics.clone(),
+        warning: snapshot.warning.clone(),
+        quota_source: if snapshot.quota_source.trim().is_empty() {
+            provider.to_string()
+        } else {
+            snapshot.quota_source.clone()
+        },
+        status: status.to_string(),
+        summary: snapshot.summary.clone(),
+        balances: snapshot.balances.clone(),
+        stats: snapshot.stats.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn snapshot_converts_to_reading_with_remaining_percent() {
+        use crate::quota::types::{QuotaWindow, Snapshot, Stat, Status};
+        let snap = Snapshot {
+            provider: "openrouter".into(),
+            plan: "Pro".into(),
+            status: Status::Warning,
+            windows: vec![
+                QuotaWindow { key: "5h".into(), label: "5 小时".into(), used_percent: 35.0, reset_at: Some(1_800_000_000), minutes: 300, ..Default::default() },
+                QuotaWindow { key: "w".into(), label: String::new(), used_percent: 120.0, ..Default::default() },
+            ],
+            balances: vec![Stat { label: "余额".into(), value: "$3.20".into(), muted: false }],
+            updated_at: 1_700_000_000,
+            ..Default::default()
+        };
+        let r = reading_from_snapshot(&snap, "openrouter");
+        assert_eq!(r.at, 1_700_000_000);
+        assert_eq!(r.plan, "Pro");
+        assert_eq!(r.status, "warning");
+        assert_eq!(r.windows.len(), 2);
+        assert!((r.windows[0].remaining - 65.0).abs() < 1e-9);
+        assert_eq!(r.windows[0].title, "5 小时");
+        assert_eq!(r.windows[0].reset, Some(1_800_000_000));
+        assert_eq!(r.windows[0].minutes, 300);
+        assert_eq!(r.windows[1].remaining, 0.0);
+        assert_eq!(r.windows[1].title, "w");
+        assert_eq!(r.balances[0].value, "$3.20");
+        assert_eq!(r.quota_source, "openrouter");
+    }
     #[test]
     fn quota_retries_network_failures_only_once() {
         let mut responses = [Err("NETWORK_TIMEOUT"), Ok(json!({"remaining": 60}))].into_iter();
