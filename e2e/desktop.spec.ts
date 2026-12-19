@@ -470,6 +470,9 @@ async function launch(page: Page) {
             case 'show_panel':
               ;((window as any).opened ??= []).push(prefs.active)
               return
+            case 'panel_set_position':
+              Object.assign(bounds, { x: args.x, y: args.y })
+              return
             case 'close_program':
               ;(window as any).closedApp = true
               return

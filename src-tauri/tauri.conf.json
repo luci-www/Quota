@@ -36,6 +36,6 @@
   },
   "bundle": {
     "active": false,
-    "icon": ["../assets/Quota.ico"]
+    "icon": ["../assets/Quota.ico", "../assets/icon-32.png", "../assets/icon-48.png", "../assets/icon-256.png"]
   }
 }

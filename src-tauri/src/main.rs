@@ -45,11 +45,20 @@ fn close_program(app: AppHandle) {
 }
 
 #[tauri::command]
+fn panel_set_position(app: AppHandle, x: i32, y: i32) {
+    if let Some(window) = app.get_webview_window("main") {
+        desktop::set_position(&window, x, y);
+    }
+}
+
+#[tauri::command]
 fn show_panel(app: AppHandle, page: Option<String>) {
     if let Some(window) = app.get_webview_window("main") {
-        desktop::attach(&window);
         let _ = window.unminimize();
         let _ = window.show();
+        // 必须在 show/unminimize 之后挂载：tao 显示窗口时会按缓存样式重刷
+        // 窗口标志，提前挂载会被清掉 WS_CHILD 并脱离桌面层。
+        desktop::attach(&window);
         let _ = window.emit_to("main", "panel-shown", ());
         if let Some(page) = page {
             let _ = window.emit("navigate", page);
@@ -115,6 +124,11 @@ fn toggle_window(app: &AppHandle) {
         show_panel(app.clone(), None);
     }
 }
+fn app_icon() -> tauri::Result<tauri::image::Image<'static>> {
+    // 直接内嵌新版 PNG，避免 Windows 图标资源/缓存导致托盘仍显示旧图标。
+    tauri::image::Image::from_bytes(include_bytes!("../../assets/icon-48.png"))
+}
+
 fn tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "打开 Quota", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", "显示/隐藏", true, None::<&str>)?;
@@ -124,7 +138,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&open, &toggle, &sync, &settings, &exit])?;
     app.manage(TrayItems([open, toggle, sync, settings, exit]));
     TrayIconBuilder::with_id("quota")
-        .icon(app.default_window_icon().unwrap().clone())
+        .icon(app_icon()?)
         .tooltip("Quota")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -234,6 +248,7 @@ fn main() {
                 login::finish_login,
                 login::test_connection,
                 show_panel,
+                panel_set_position,
                 close_program,
                 panel_visible,
                 surface::apply_surface,
@@ -285,9 +300,11 @@ fn main() {
                 return Ok(());
             }
             tray(app.handle())?;
-            // 主面板初始隐藏创建，先挂到桌面层再交由前端显示，避免闪现到其他程序上方。
+            // 主面板初始隐藏创建，等前端调用 show_panel 时先 show 再挂到桌面层。
             if let Some(main) = app.get_webview_window("main") {
-                desktop::attach(&main);
+                if let Ok(icon) = app_icon() {
+                    let _ = main.set_icon(icon);
+                }
             }
             monitor::start(app.handle().clone());
             notices::start(app.handle().clone());

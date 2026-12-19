@@ -109,7 +109,7 @@ async function restorePanelPosition() {
   }
   x = Math.max(position.x, Math.min(x, position.x + area.width - w))
   y = Math.max(position.y, Math.min(y, position.y + area.height - h))
-  await win.setPosition(new PhysicalPosition(Math.round(x), Math.round(y)))
+  await invoke('panel_set_position', { x: Math.round(x), y: Math.round(y) })
   void savePanelPosition(Math.round(x), Math.round(y))
 }
 let sizing = 0
@@ -126,7 +126,7 @@ async function fitPanel() {
     await win.setSize(new PhysicalSize(size.width, height))
     const y = Math.max(p.y, Math.min(pos.y, p.y + area.height - height))
     if (y !== pos.y) {
-      await win.setPosition(new PhysicalPosition(pos.x, y))
+      await invoke('panel_set_position', { x: pos.x, y })
       void savePanelPosition(pos.x, y)
     }
     await applySurface()

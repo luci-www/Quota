@@ -1,4 +1,5 @@
-import { getCurrentWindow, PhysicalPosition } from '@tauri-apps/api/window'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { invoke } from '@tauri-apps/api/core'
 import { reorderEntries } from './state'
 import type { Account } from './types'
 
@@ -33,9 +34,10 @@ export function startReorder(
   function position() {
     frame = 0
     void anchor?.then((pos) =>
-      win.setPosition(
-        new PhysicalPosition(pos.x + Math.round(dx * scale), pos.y + Math.round(dy * scale)),
-      ),
+      invoke('panel_set_position', {
+        x: pos.x + Math.round(dx * scale),
+        y: pos.y + Math.round(dy * scale),
+      }),
     )
   }
   function suppress(click: MouseEvent) {
